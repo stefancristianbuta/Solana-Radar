@@ -61,7 +61,7 @@ export default function StatusPage() {
   }, []);
 
   return (
-    <main className="safe-bottom px-4 pt-4">
+    <main className="safe-bottom safe-top px-4 pt-4">
       <h1 className="text-3xl font-bold">Status</h1>
       <p className="mt-1 text-sm text-white/50">Per-module health for Northflank logs and this screen.</p>
 

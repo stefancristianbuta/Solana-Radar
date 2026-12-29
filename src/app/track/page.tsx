@@ -29,7 +29,7 @@ export default function TrackPage() {
   const pct = (n: number | null | undefined) => (n == null ? "—" : `${Math.round(n * 100)}%`);
 
   return (
-    <main className="safe-bottom px-4 pt-4">
+    <main className="safe-bottom safe-top px-4 pt-4">
       <h1 className="text-3xl font-bold">Track record</h1>
       <p className="mt-1 text-sm text-white/50">Coins caught by the radar, from first detection to peak.</p>
       {data && (

@@ -19,6 +19,7 @@ export function envFlags(): EnvFlag[] {
     { name: "TELEGRAM_BOT_TOKEN", configured: set("TELEGRAM_BOT_TOKEN"), feature: "Telegram alerts" },
     { name: "TELEGRAM_CHAT_ID", configured: set("TELEGRAM_CHAT_ID"), feature: "Telegram destination" },
     { name: "TELEGRAM_MIN_SCORE", configured: set("TELEGRAM_MIN_SCORE"), feature: "Alert score threshold (default 70)" },
+    { name: "PUBLIC_APP_URL", configured: set("PUBLIC_APP_URL"), feature: "Radar detail button in Telegram alerts" },
     { name: "SMART_MONEY_WALLETS", configured: set("SMART_MONEY_WALLETS"), feature: "Manual smart-money list" },
     { name: "X_BEARER_TOKEN", configured: set("X_BEARER_TOKEN"), feature: "X mention counts" },
     { name: "VAPID_PUBLIC_KEY", configured: set("VAPID_PUBLIC_KEY"), feature: "Web Push public key" },

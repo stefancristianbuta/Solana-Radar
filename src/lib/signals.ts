@@ -3,6 +3,7 @@ import { getDb, kvGet, kvSet } from "./db";
 import { coinsThatDid, getTrackRecord } from "./history";
 import { fetchJson } from "./http";
 import { fetchReport } from "./sources/rugcheck";
+import { deliverTelegram, formatMoveAlert, formatNewCoinAlert, type TelegramAlert } from "./telegram";
 import { recordFailure, recordSuccess } from "./telemetry/registry";
 import type { RadarTag, RadarToken } from "./types";
 
@@ -172,12 +173,11 @@ function alerted(): Set<string> {
   return alertState.__radarAlerted;
 }
 
-export async function sendTelegram(text: string, dedupeKey: string): Promise<void> {
+export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Promise<void> {
   const bot = process.env.TELEGRAM_BOT_TOKEN;
   const chat = process.env.TELEGRAM_CHAT_ID;
   if (!bot || !chat) return;
   if (alerted().has(dedupeKey)) return;
-  const t0 = Date.now();
   try {
     const db = await getDb();
     const existing = await db.all("SELECT id FROM alerts WHERE id = $1", [dedupeKey]);
@@ -185,12 +185,7 @@ export async function sendTelegram(text: string, dedupeKey: string): Promise<voi
       alerted().add(dedupeKey);
       return;
     }
-    await fetchJson("telegram", `https://api.telegram.org/bot${bot}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
-      timeoutMs: 8_000,
-    });
+    await deliverTelegram(alert, chat, bot);
     await db.run("INSERT INTO alerts (id, kind, mint, sent_at) VALUES ($1, $2, $3, $4)", [
       dedupeKey,
       dedupeKey.split(":")[0],
@@ -198,9 +193,8 @@ export async function sendTelegram(text: string, dedupeKey: string): Promise<voi
       new Date().toISOString(),
     ]);
     alerted().add(dedupeKey);
-    recordSuccess("telegram", { latencyMs: Date.now() - t0, items: 1 });
-  } catch (err) {
-    recordFailure("telegram", err, { latencyMs: Date.now() - t0 });
+  } catch {
+    // deliverTelegram already records the module failure
   }
 }
 
@@ -208,10 +202,7 @@ export async function alertFeed(tokens: RadarToken[]): Promise<void> {
   const minScore = Number(process.env.TELEGRAM_MIN_SCORE || 70);
   for (const token of tokens.slice(0, 12)) {
     if (token.score >= minScore) {
-      await sendTelegram(
-        `${token.symbol} score ${token.score} · MC ${Math.round(token.marketCap ?? token.fdv ?? 0)} · ${token.address}`,
-        `new:${token.address}`,
-      );
+      await sendTelegram(formatNewCoinAlert(token), `new:${token.address}`);
     }
   }
   try {
@@ -221,7 +212,13 @@ export async function alertFeed(tokens: RadarToken[]): Promise<void> {
         const move = coin.currentMcap / coin.mcapAtDetection;
         if (move >= 1.5) {
           await sendTelegram(
-            `${coin.symbol} ${move.toFixed(1)}x from detection · peak ${coin.peakMultiple?.toFixed(1)}x`,
+            formatMoveAlert({
+              symbol: coin.symbol,
+              mint: coin.mint,
+              move,
+              peakMultiple: coin.peakMultiple,
+              currentMcap: coin.currentMcap,
+            }),
             `move:${coin.mint}:${Math.floor(move)}`,
           );
         }
