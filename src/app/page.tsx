@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { FeedHeader } from "@/components/FeedHeader";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { TokenLogo } from "@/components/TokenLogo";
 import { ageLabel, clsx, compact, pct, usd } from "@/lib/format";
@@ -104,25 +105,16 @@ export default function FeedPage() {
   }, [feed, filters]);
 
   return (
-    <main className="safe-bottom px-4 pt-4">
-      <header className="mb-4 flex items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="live-dot inline-block h-2.5 w-2.5 rounded-full bg-mint" />
-            <p className="text-xs font-semibold uppercase tracking-[0.22em] text-mint/80">Live</p>
-          </div>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight">Solana Radar</h1>
-          <p className="mt-1 text-sm text-white/50">
-            Early runners across pump.fun, PumpSwap, Raydium, Meteora
-          </p>
-        </div>
-        <button
-          onClick={() => setOpenFilters((v) => !v)}
-          className="glass rounded-full px-4 py-2 text-sm font-semibold"
-        >
-          Filters
-        </button>
-      </header>
+    <main className="safe-bottom">
+      <FeedHeader
+        updatedAt={feed?.updatedAt ?? null}
+        tokenCount={feed?.tokens.length ?? 0}
+        filtersOpen={openFilters}
+        onToggleFilters={() => setOpenFilters((v) => !v)}
+      />
+
+      <div className="px-4 pt-3">
+      <p className="mb-3 text-xs text-white/40">Early runners across pump.fun, PumpSwap, Raydium, Meteora</p>
 
       {feed?.degraded && (
         <div className="mb-3 rounded-2xl border border-amber/30 bg-amber/10 px-3 py-2 text-xs text-amber">
@@ -154,7 +146,7 @@ export default function FeedPage() {
           {tokens.length} shown
           {feed ? ` · ${feed.counts.scored} scored` : ""}
         </span>
-        <span>{feed?.updatedAt ? `Updated ${new Date(feed.updatedAt).toLocaleTimeString()}` : "Warming up…"}</span>
+        <span>{feed?.updatedAt ? "Live snapshot" : "Warming up…"}</span>
       </div>
 
       {error && <p className="mb-3 text-sm text-rose">{error}</p>}
@@ -175,6 +167,7 @@ export default function FeedPage() {
             }}
           />
         ))}
+      </div>
       </div>
     </main>
   );

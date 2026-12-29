@@ -57,7 +57,7 @@ export default function TokenPage() {
   };
 
   return (
-    <main className="safe-bottom px-4 pt-4">
+    <main className="safe-bottom safe-top px-4 pt-4">
       <Link href="/" className="text-sm text-white/50">
         ← Radar
       </Link>

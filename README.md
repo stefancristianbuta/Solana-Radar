@@ -17,7 +17,7 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Per-module telemetry, `/api/health`, `/api/metrics`, in-app Status page
 
 - Persistent coin history and a Track record page, plus `/api/track-record` JSON
-- Optional Telegram alerts, manipulation badges, smart-money flags, Helius live pump.fun detection
+- Optional Telegram alerts with one-tap contract copy, manipulation badges, smart-money flags, Helius live pump.fun detection
 - Watchlist, optional iPhone Web Push, saved filters, quick-buy links, optional X mention counts
 
 ## Environment
@@ -36,6 +36,7 @@ Every feature below is optional. With no extra env vars the radar still runs, st
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token |
 | `TELEGRAM_CHAT_ID` | Chat or channel id |
 | `TELEGRAM_MIN_SCORE` | Minimum score for a new-coin alert. Default 70 |
+| `PUBLIC_APP_URL` | Public origin for the Radar button in Telegram alerts |
 | `SMART_MONEY_WALLETS` | Comma-separated wallet addresses |
 | `X_BEARER_TOKEN` | X API bearer token for recent mention counts |
 | `VAPID_PUBLIC_KEY` `VAPID_PRIVATE_KEY` | Web Push keys. Generated and saved in the DB if unset |

@@ -29,8 +29,11 @@ html, body {
 body {
   margin: 0;
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
-  padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
 }
 
 a { color: inherit; text-decoration: none; }
@@ -71,4 +74,53 @@ a { color: inherit; text-decoration: none; }
 
 .token-card {
   transition: transform 0.25s ease, opacity 0.25s ease;
+}
+
+.wordmark {
+  background: linear-gradient(92deg, #9945ff 0%, #7d6bff 46%, #14f195 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.feed-header {
+  background: rgba(5, 7, 12, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.feed-header.is-scrolled {
+  background: rgba(5, 7, 12, 0.9);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.feed-logo {
+  height: 40px;
+  width: 40px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 20px rgba(20, 241, 149, 0.12);
+  transition: height 0.2s ease, width 0.2s ease;
+}
+
+.feed-logo.is-scrolled {
+  height: 34px;
+  width: 34px;
+}
+
+.live-pill {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 3px 8px;
+  color: rgba(243, 246, 255, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }

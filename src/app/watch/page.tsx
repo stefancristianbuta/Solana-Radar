@@ -32,7 +32,7 @@ export default function WatchPage() {
   };
 
   return (
-    <main className="safe-bottom px-4 pt-4">
+    <main className="safe-bottom safe-top px-4 pt-4">
       <h1 className="text-3xl font-bold">Watchlist</h1>
       <p className="mt-1 text-sm text-white/50">Star coins on the radar. Saved on this device.</p>
       <button onClick={enablePush} className="glass mt-4 rounded-full px-4 py-2 text-sm font-semibold text-mint">
