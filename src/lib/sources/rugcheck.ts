@@ -37,7 +37,7 @@ async function rcGet<T>(path: string, ttlMs: number, priority = 5): Promise<T> {
     "rugcheck",
     `rc:${path}`,
     ttlMs,
-    async () => fetchJson<T>("rugcheck", `${BASE}${path}`, { timeoutMs: 12_000, priority }),
+    async () => fetchJson<T>("rugcheck", `${BASE}${path}`, { timeoutMs: 20_000, priority }),
     ttlMs * 4,
   );
 }
@@ -53,7 +53,7 @@ export async function fetchSummary(mint: string): Promise<RugSummary | null> {
 
 export async function fetchReport(mint: string): Promise<RugReport | null> {
   try {
-    return await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, 4);
+    return await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, 1);
   } catch {
     return null;
   }

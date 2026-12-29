@@ -43,6 +43,8 @@ interface FeedState {
   hysteresis: Map<string, { inFeed: boolean; failStreak: number; lastLiq: number | null }>;
 }
 
+let heliusStarted = false;
+
 const g = globalThis as typeof globalThis & {
   __radarFeed?: FeedState;
   __radarDetailCache?: Map<string, { payload: TokenDetailPayload; expiresAt: number }>;
@@ -240,9 +242,11 @@ export async function refreshFeed(): Promise<void> {
     }
 
     prelim.sort((a, b) => b.score - a.score);
-    const safetyTargets = prelim.slice(0, 20);
+    const safetyTargets = prelim.slice(0, 8);
     const summaries = new Map<string, RugSummary>();
+    const safetyDeadline = Date.now() + 8_000;
     for (const token of safetyTargets) {
+      if (Date.now() > safetyDeadline) break;
       const summary = await fetchSummary(token.address);
       if (summary) summaries.set(token.address, summary);
     }
@@ -276,17 +280,27 @@ export async function refreshFeed(): Promise<void> {
       return;
     }
 
-    const enriched = await enrichTokens(scored);
-    enriched.sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0));
-    s.tokens = enriched;
-    s.lastGood = enriched;
-    s.byMint = new Map(enriched.map((t) => [t.address, t]));
+    scored.sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0));
+    s.tokens = scored;
+    s.lastGood = scored;
+    s.byMint = new Map(scored.map((t) => [t.address, t]));
     s.updatedAt = new Date().toISOString();
-    void recordFeed(enriched);
-    void alertFeed(enriched);
-    void notifyWatchers(enriched);
-    recordSuccess("feed", { latencyMs: Date.now() - t0, items: enriched.length });
-    log("info", "feed", "refreshed", { tokens: scored.length, discovered: found.mints.length });
+    recordSuccess("feed", { latencyMs: Date.now() - t0, items: scored.length });
+    log("info", "feed", "refreshed", { tokens: scored.length, discovered: found.mints.length, latencyMs: Date.now() - t0 });
+    void recordFeed(scored);
+    void enrichTokens(scored).then((enriched) => {
+      const live = state();
+      if (live.updatedAt !== s.updatedAt) return;
+      live.tokens = enriched;
+      live.lastGood = enriched;
+      live.byMint = new Map(enriched.map((t) => [t.address, t]));
+      void alertFeed(enriched);
+      void notifyWatchers(enriched);
+    });
+    if (!heliusStarted) {
+      heliusStarted = true;
+      startHeliusStream(rememberHeliusMint);
+    }
   } catch (err) {
     recordFailure("feed", err, { latencyMs: Date.now() - t0 });
     if (s.lastGood.length) {
@@ -304,7 +318,6 @@ export function startFeedLoop(): void {
   s.started = true;
   const interval = Math.max(20_000, Number(process.env.FEED_REFRESH_MS || 30_000));
   log("info", "feed", "loop_start", { intervalMs: interval });
-  startHeliusStream(rememberHeliusMint);
   void refreshFeed();
   s.timer = setInterval(() => {
     void refreshFeed();
