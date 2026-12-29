@@ -8,6 +8,8 @@ export function BottomNav() {
   const path = usePathname();
   const items = [
     { href: "/", label: "Radar" },
+    { href: "/track", label: "Track" },
+    { href: "/watch", label: "Watch" },
     { href: "/status", label: "Status" },
   ];
   return (
@@ -23,7 +25,7 @@ export function BottomNav() {
               key={item.href}
               href={item.href}
               className={clsx(
-                "min-w-[96px] rounded-full px-4 py-2 text-center text-sm font-semibold transition",
+                "min-w-[64px] rounded-full px-3 py-2 text-center text-xs font-semibold transition",
                 active ? "bg-white/10 text-mint" : "text-white/55",
               )}
             >

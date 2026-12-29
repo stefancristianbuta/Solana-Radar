@@ -11,6 +11,22 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("push", (event) => {
+  let data = { title: "Solana Radar", body: "Watchlist update", url: "/" };
+  try {
+    data = { ...data, ...event.data.json() };
+  } catch {
+    // keep defaults
+  }
+  event.waitUntil(self.registration.showNotification(data.title, { body: data.body, data: { url: data.url } }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = event.notification.data?.url || "/";
+  event.waitUntil(self.clients.openWindow(url));
+});
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return;

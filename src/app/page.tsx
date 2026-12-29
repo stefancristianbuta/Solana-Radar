@@ -11,17 +11,38 @@ type Filters = {
   minMc: string;
   maxMc: string;
   maxAgeH: string;
+  minAgeM: string;
   minLiq: string;
+  minScore: string;
   hideUnsafe: boolean;
 };
 
-const DEFAULTS: Filters = { minMc: "", maxMc: "", maxAgeH: "", minLiq: "", hideUnsafe: false };
+const DEFAULTS: Filters = { minMc: "", maxMc: "", maxAgeH: "", minAgeM: "", minLiq: "", minScore: "", hideUnsafe: false };
+const FILTER_KEY = "radar.filters.v1";
 
 export default function FeedPage() {
   const [feed, setFeed] = useState<FeedPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULTS);
   const [openFilters, setOpenFilters] = useState(false);
+  const [stars, setStars] = useState<string[]>([]);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(FILTER_KEY);
+      if (saved) setFilters({ ...DEFAULTS, ...JSON.parse(saved) });
+      setStars(JSON.parse(localStorage.getItem("radar.watch.v1") || "[]"));
+    } catch {
+      // device storage optional
+    }
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
+  }, [filters, ready]);
 
   useEffect(() => {
     let alive = true;
@@ -75,6 +96,8 @@ export default function FeedPage() {
       if (filters.maxMc && mc > Number(filters.maxMc)) return false;
       if (filters.minLiq && (t.liquidityUsd ?? 0) < Number(filters.minLiq)) return false;
       if (filters.maxAgeH && (t.ageMs ?? 0) > Number(filters.maxAgeH) * 3_600_000) return false;
+      if (filters.minAgeM && (t.ageMs ?? 0) < Number(filters.minAgeM) * 60_000) return false;
+      if (filters.minScore && t.score < Number(filters.minScore)) return false;
       if (filters.hideUnsafe && t.safety.unsafe) return false;
       return true;
     });
@@ -113,6 +136,8 @@ export default function FeedPage() {
           <Field label="Max MC $" value={filters.maxMc} onChange={(v) => setFilters({ ...filters, maxMc: v })} />
           <Field label="Max age (h)" value={filters.maxAgeH} onChange={(v) => setFilters({ ...filters, maxAgeH: v })} />
           <Field label="Min liq $" value={filters.minLiq} onChange={(v) => setFilters({ ...filters, minLiq: v })} />
+          <Field label="Min age (m)" value={filters.minAgeM} onChange={(v) => setFilters({ ...filters, minAgeM: v })} />
+          <Field label="Min score" value={filters.minScore} onChange={(v) => setFilters({ ...filters, minScore: v })} />
           <label className="col-span-2 flex items-center justify-between rounded-2xl bg-white/5 px-3 py-3 text-sm">
             Hide unsafe
             <input
@@ -138,7 +163,17 @@ export default function FeedPage() {
 
       <div className="space-y-3">
         {tokens.map((token, i) => (
-          <TokenCard key={token.address} token={token} delay={i} />
+          <TokenCard
+            key={token.address}
+            token={token}
+            delay={i}
+            starred={stars.includes(token.address)}
+            onStar={() => {
+              const next = stars.includes(token.address) ? stars.filter((m) => m !== token.address) : [...stars, token.address];
+              setStars(next);
+              localStorage.setItem("radar.watch.v1", JSON.stringify(next));
+            }}
+          />
         ))}
       </div>
     </main>
@@ -167,7 +202,17 @@ function Field({
   );
 }
 
-function TokenCard({ token, delay }: { token: RadarToken; delay: number }) {
+function TokenCard({
+  token,
+  delay,
+  starred,
+  onStar,
+}: {
+  token: RadarToken;
+  delay: number;
+  starred: boolean;
+  onStar: () => void;
+}) {
   const change = token.windows.h1.priceChangePct;
   return (
     <Link
@@ -188,6 +233,27 @@ function TokenCard({ token, delay }: { token: RadarToken; delay: number }) {
         </div>
         <ScoreBadge score={token.score} />
       </div>
+      <div className="mt-2 flex items-center justify-between">
+        <button
+          onClick={(e) => {
+            e.preventDefault();
+            onStar();
+          }}
+          className="text-xs text-amber"
+        >
+          {starred ? "★ Watching" : "☆ Watch"}
+        </button>
+        {token.xMentions != null && <span className="text-[11px] text-white/45">X {token.xMentions}</span>}
+      </div>
+      {(token.badges?.length ?? 0) > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {token.badges.slice(0, 3).map((badge) => (
+            <span key={badge.id} className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-white/70">
+              {badge.label}
+            </span>
+          ))}
+        </div>
+      )}
 
       <div className="mt-3 grid grid-cols-4 gap-2 text-center">
         <Stat label="MC" value={usd(token.marketCap ?? token.fdv)} />

@@ -9,3 +9,7 @@ dist
 .DS_Store
 coverage
 .turbo
+data
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

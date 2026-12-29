@@ -23,6 +23,8 @@ import { fetchRecent, fetchTokens as fetchJupTokens, fetchTopTraded, type JupTok
 import { fetchCurrentlyLive, type PumpCoin } from "./sources/pumpfun";
 import { fetchNewTokens, fetchReport, fetchSummary, type RugReport, type RugSummary } from "./sources/rugcheck";
 import { emptyQualityStats, evaluateQuality, loadThresholds, type QualityStats } from "./quality";
+import { recordFeed } from "./history";
+import { alertFeed, enrichTokens, heliusMints, notifyWatchers, rememberHeliusMint, startHeliusStream } from "./signals";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
 import { log } from "./telemetry/log";
 import type { FeedPayload, RadarToken, TokenDetailPayload } from "./types";
@@ -119,6 +121,7 @@ async function discover(): Promise<{
     pumpByMint.set(row.mint, row);
   }
   for (const row of rugNew) mints.add(row.mint);
+  for (const mint of heliusMints()) mints.add(mint);
 
   const s = state();
   const tick = s.gtTick++ % 5;
@@ -273,11 +276,16 @@ export async function refreshFeed(): Promise<void> {
       return;
     }
 
-    s.tokens = scored;
-    s.lastGood = scored;
-    s.byMint = new Map(scored.map((t) => [t.address, t]));
+    const enriched = await enrichTokens(scored);
+    enriched.sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0));
+    s.tokens = enriched;
+    s.lastGood = enriched;
+    s.byMint = new Map(enriched.map((t) => [t.address, t]));
     s.updatedAt = new Date().toISOString();
-    recordSuccess("feed", { latencyMs: Date.now() - t0, items: scored.length });
+    void recordFeed(enriched);
+    void alertFeed(enriched);
+    void notifyWatchers(enriched);
+    recordSuccess("feed", { latencyMs: Date.now() - t0, items: enriched.length });
     log("info", "feed", "refreshed", { tokens: scored.length, discovered: found.mints.length });
   } catch (err) {
     recordFailure("feed", err, { latencyMs: Date.now() - t0 });
@@ -296,6 +304,7 @@ export function startFeedLoop(): void {
   s.started = true;
   const interval = Math.max(20_000, Number(process.env.FEED_REFRESH_MS || 30_000));
   log("info", "feed", "loop_start", { intervalMs: interval });
+  startHeliusStream(rememberHeliusMint);
   void refreshFeed();
   s.timer = setInterval(() => {
     void refreshFeed();

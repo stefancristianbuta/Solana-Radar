@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  serverExternalPackages: ["pg", "web-push"],
   reactStrictMode: true,
   poweredByHeader: false,
   images: {

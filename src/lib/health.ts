@@ -1,3 +1,5 @@
+import { dbKindHint } from "./db";
+import { envFlags } from "./envinfo";
 import { feedMeta, startFeedLoop } from "./feed";
 import { snapshotAll, startedAt } from "./telemetry/registry";
 import type { HealthPayload } from "./types";
@@ -26,5 +28,7 @@ export function buildHealth(): HealthPayload {
     tokenCount: meta.tokenCount,
     modules,
     quality: meta.quality,
+    env: envFlags(),
+    db: dbKindHint(),
   };
 }

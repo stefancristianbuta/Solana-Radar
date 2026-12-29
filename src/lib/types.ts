@@ -8,7 +8,9 @@ export type SourceId =
   | "metaplex"
   | "helius"
   | "birdeye"
-  | "logos";
+  | "logos"
+  | "solana"
+  | "x";
 
 export type ModuleId =
   | SourceId
@@ -19,7 +21,17 @@ export type ModuleId =
   | "api.health"
   | "api.metrics"
   | "api.status"
-  | "api.logo";
+  | "api.logo"
+  | "db"
+  | "history"
+  | "telegram"
+  | "manipulation"
+  | "smartmoney"
+  | "helius.stream"
+  | "push"
+  | "api.track"
+  | "api.push"
+  | "api.watch";
 
 export type ModuleStatus = "ok" | "degraded" | "down" | "disabled" | "idle";
 
@@ -150,6 +162,9 @@ export interface RadarToken {
   tags: RadarTag[];
   sources: string[];
   fieldSources: FieldSources;
+  badges: RadarTag[];
+  smartMoneyCount: number;
+  xMentions: number | null;
 }
 
 export interface FeedPayload {
@@ -200,4 +215,6 @@ export interface HealthPayload {
   tokenCount: number;
   modules: Record<string, ModuleHealth>;
   quality: QualityDropStats | null;
+  env: { name: string; configured: boolean; feature: string }[];
+  db: "postgres" | "sqlite" | null;
 }

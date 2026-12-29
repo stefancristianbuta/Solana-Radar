@@ -1,0 +1,172 @@
+import fs from "node:fs";
+import path from "node:path";
+import { recordFailure, recordSuccess } from "./telemetry/registry";
+import { log } from "./telemetry/log";
+
+type SqlValue = string | number | null;
+
+interface DbClient {
+  kind: "postgres" | "sqlite";
+  exec(sql: string): Promise<void>;
+  all<T>(sql: string, params?: SqlValue[]): Promise<T[]>;
+  run(sql: string, params?: SqlValue[]): Promise<void>;
+}
+
+const MIGRATIONS = [
+  `CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS coins (
+    mint TEXT PRIMARY KEY,
+    symbol TEXT,
+    name TEXT,
+    logo_url TEXT,
+    detected_at TEXT NOT NULL,
+    mcap_at_detection REAL,
+    liq_at_detection REAL,
+    score_at_detection REAL,
+    price_at_detection REAL,
+    peak_mcap REAL,
+    peak_price REAL,
+    peak_at TEXT,
+    current_mcap REAL,
+    current_price REAL,
+    current_liq REAL,
+    current_score REAL,
+    updated_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, json TEXT NOT NULL, mints TEXT)`,
+  `CREATE TABLE IF NOT EXISTS alerts (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    mint TEXT,
+    sent_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS smart_wallets (
+    address TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    added_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS early_buyers (
+    mint TEXT NOT NULL,
+    wallet TEXT NOT NULL,
+    PRIMARY KEY (mint, wallet)
+  )`,
+];
+
+const g = globalThis as typeof globalThis & {
+  __radarDb?: Promise<DbClient>;
+};
+
+function pgUrl(): string | null {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  const host = process.env.PGHOST || process.env.POSTGRES_HOST;
+  const user = process.env.PGUSER || process.env.POSTGRES_USER;
+  const pass = process.env.PGPASSWORD || process.env.POSTGRES_PASSWORD;
+  const db = process.env.PGDATABASE || process.env.POSTGRES_DB;
+  const port = process.env.PGPORT || process.env.POSTGRES_PORT || "5432";
+  if (host && user && db) {
+    return `postgres://${encodeURIComponent(user)}:${encodeURIComponent(pass || "")}@${host}:${port}/${db}`;
+  }
+  return null;
+}
+
+function sqlitePath(): string {
+  if (process.env.SQLITE_PATH) return process.env.SQLITE_PATH;
+  const dir = path.join(process.cwd(), "data");
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, "radar.sqlite");
+}
+
+async function openPostgres(url: string): Promise<DbClient> {
+  const { Pool } = await import("pg");
+  const pool = new Pool({ connectionString: url, max: 2, idleTimeoutMillis: 10_000 });
+  return {
+    kind: "postgres",
+    async exec(sql) {
+      await pool.query(sql);
+    },
+    async all<T>(sql: string, params: SqlValue[] = []) {
+      const res = await pool.query(sql, params);
+      return res.rows as T[];
+    },
+    async run(sql, params = []) {
+      await pool.query(sql, params);
+    },
+  };
+}
+
+async function openSqlite(): Promise<DbClient> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const file = sqlitePath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA busy_timeout = 3000");
+  const toSqlite = (sql: string) => sql.replace(/\$\d+/g, "?");
+  return {
+    kind: "sqlite",
+    async exec(sql) {
+      db.exec(sql);
+    },
+    async all<T>(sql: string, params: SqlValue[] = []) {
+      return db.prepare(toSqlite(sql)).all(...params) as T[];
+    },
+    async run(sql, params = []) {
+      db.prepare(toSqlite(sql)).run(...params);
+    },
+  };
+}
+
+async function migrate(db: DbClient): Promise<void> {
+  await db.exec(MIGRATIONS[0]);
+  const applied = new Set((await db.all<{ id: string }>("SELECT id FROM schema_migrations")).map((r) => r.id));
+  for (let i = 1; i < MIGRATIONS.length; i++) {
+    const id = `m${i}`;
+    if (applied.has(id)) continue;
+    await db.exec(MIGRATIONS[i]);
+    if (db.kind === "postgres") {
+      await db.run("INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)", [id, new Date().toISOString()]);
+    } else {
+      await db.run("INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)", [id, new Date().toISOString()]);
+    }
+  }
+}
+
+export async function getDb(): Promise<DbClient> {
+  if (!g.__radarDb) {
+    g.__radarDb = (async () => {
+      const t0 = Date.now();
+      try {
+        const url = pgUrl();
+        const db = url ? await openPostgres(url) : await openSqlite();
+        await migrate(db);
+        recordSuccess("db", { latencyMs: Date.now() - t0, items: MIGRATIONS.length - 1 });
+        log("info", "db", "ready", { kind: db.kind });
+        return db;
+      } catch (err) {
+        recordFailure("db", err, { latencyMs: Date.now() - t0 });
+        g.__radarDb = undefined;
+        throw err;
+      }
+    })();
+  }
+  return g.__radarDb;
+}
+
+export function dbKindHint(): "postgres" | "sqlite" {
+  return pgUrl() ? "postgres" : "sqlite";
+}
+
+export async function kvGet(key: string): Promise<string | null> {
+  const db = await getDb();
+  const rows = await db.all<{ v: string }>("SELECT v FROM kv WHERE k = $1", [key]);
+  return rows[0]?.v ?? null;
+}
+
+export async function kvSet(key: string, value: string): Promise<void> {
+  const db = await getDb();
+  await db.run(
+    "INSERT INTO kv (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+    [key, value],
+  );
+}
