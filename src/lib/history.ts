@@ -1,0 +1,169 @@
+import { getDb } from "./db";
+import { recordFailure, recordSuccess } from "./telemetry/registry";
+import type { RadarToken } from "./types";
+
+export interface TrackedCoin {
+  mint: string;
+  symbol: string;
+  name: string;
+  logo: string;
+  detectedAt: string;
+  mcapAtDetection: number | null;
+  peakMcap: number | null;
+  peakMultiple: number | null;
+  currentMcap: number | null;
+  currentPrice: number | null;
+  scoreAtDetection: number | null;
+}
+
+export interface TrackRecordPayload {
+  generatedAt: string;
+  summary: {
+    coins: number;
+    hitRate2x: number | null;
+    hitRate5x: number | null;
+    hitRate10x: number | null;
+    medianPeakMultiple: number | null;
+  };
+  coins: TrackedCoin[];
+}
+
+function num(v: unknown): number | null {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+export async function recordFeed(tokens: RadarToken[]): Promise<void> {
+  const t0 = Date.now();
+  try {
+    const db = await getDb();
+    const now = new Date().toISOString();
+    for (const token of tokens) {
+      const mcap = token.marketCap ?? token.fdv;
+      const existing = await db.all<{
+        mint: string;
+        peak_mcap: number | null;
+        mcap_at_detection: number | null;
+      }>("SELECT mint, peak_mcap, mcap_at_detection FROM coins WHERE mint = $1", [token.address]);
+      if (!existing.length) {
+        await db.run(
+          `INSERT INTO coins (
+            mint, symbol, name, logo_url, detected_at, mcap_at_detection, liq_at_detection,
+            score_at_detection, price_at_detection, peak_mcap, peak_price, peak_at,
+            current_mcap, current_price, current_liq, current_score, updated_at
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+          [
+            token.address,
+            token.symbol,
+            token.name,
+            token.logoUrl,
+            now,
+            mcap,
+            token.liquidityUsd,
+            token.score,
+            token.priceUsd,
+            mcap,
+            token.priceUsd,
+            now,
+            mcap,
+            token.priceUsd,
+            token.liquidityUsd,
+            token.score,
+            now,
+          ],
+        );
+      } else {
+        const peak = Math.max(num(existing[0].peak_mcap) ?? 0, mcap ?? 0) || null;
+        const peaked = mcap != null && peak != null && mcap >= (num(existing[0].peak_mcap) ?? 0);
+        await db.run(
+          `UPDATE coins SET symbol=$2, name=$3, logo_url=$4, current_mcap=$5, current_price=$6,
+           current_liq=$7, current_score=$8, peak_mcap=$9, peak_price=CASE WHEN $10 THEN $6 ELSE peak_price END,
+           peak_at=CASE WHEN $10 = 1 THEN $11 ELSE peak_at END, updated_at=$11 WHERE mint=$1`,
+          [
+            token.address,
+            token.symbol,
+            token.name,
+            token.logoUrl,
+            mcap,
+            token.priceUsd,
+            token.liquidityUsd,
+            token.score,
+            peak,
+            peaked ? 1 : 0,
+            now,
+          ],
+        );
+      }
+    }
+    recordSuccess("history", { latencyMs: Date.now() - t0, items: tokens.length });
+  } catch (err) {
+    recordFailure("history", err, { latencyMs: Date.now() - t0 });
+  }
+}
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+export async function getTrackRecord(limit = 80): Promise<TrackRecordPayload> {
+  const db = await getDb();
+  const rows = await db.all<{
+    mint: string;
+    symbol: string;
+    name: string;
+    logo_url: string;
+    detected_at: string;
+    mcap_at_detection: number | null;
+    peak_mcap: number | null;
+    current_mcap: number | null;
+    current_price: number | null;
+    score_at_detection: number | null;
+  }>("SELECT * FROM coins ORDER BY detected_at DESC LIMIT $1", [limit]);
+
+  const coins: TrackedCoin[] = rows.map((row) => {
+    const start = num(row.mcap_at_detection);
+    const peak = num(row.peak_mcap);
+    const multiple = start && peak && start > 0 ? peak / start : null;
+    return {
+      mint: row.mint,
+      symbol: row.symbol,
+      name: row.name,
+      logo: row.logo_url || `/api/logo/${row.mint}`,
+      detectedAt: row.detected_at,
+      mcapAtDetection: start,
+      peakMcap: peak,
+      peakMultiple: multiple,
+      currentMcap: num(row.current_mcap),
+      currentPrice: num(row.current_price),
+      scoreAtDetection: num(row.score_at_detection),
+    };
+  });
+
+  const multiples = coins.map((c) => c.peakMultiple).filter((n): n is number => n != null);
+  const rate = (x: number) => (multiples.length ? multiples.filter((m) => m >= x).length / multiples.length : null);
+
+  return {
+    generatedAt: new Date().toISOString(),
+    summary: {
+      coins: coins.length,
+      hitRate2x: rate(2),
+      hitRate5x: rate(5),
+      hitRate10x: rate(10),
+      medianPeakMultiple: median(multiples),
+    },
+    coins,
+  };
+}
+
+export async function coinsThatDid(multiple: number): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db.all<{ mint: string; mcap_at_detection: number; peak_mcap: number }>(
+    "SELECT mint, mcap_at_detection, peak_mcap FROM coins WHERE mcap_at_detection > 0 AND peak_mcap / mcap_at_detection >= $1",
+    [multiple],
+  );
+  return rows.map((r) => r.mint);
+}

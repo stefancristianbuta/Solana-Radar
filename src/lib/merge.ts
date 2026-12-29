@@ -337,6 +337,9 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     pools,
     safety,
     sources,
+    badges: [],
+    smartMoneyCount: 0,
+    xMentions: null,
     fieldSources: {
       logo: logo.source ?? "placeholder",
       description: input.dsProfile?.description

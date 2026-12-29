@@ -22,6 +22,17 @@ const ORDER = [
   "api.logo",
   "api.health",
   "api.metrics",
+  "db",
+  "history",
+  "telegram",
+  "manipulation",
+  "smartmoney",
+  "helius.stream",
+  "solana",
+  "push",
+  "x",
+  "api.track",
+  "api.push",
 ];
 
 export default function StatusPage() {
@@ -82,6 +93,26 @@ export default function StatusPage() {
               <span key={reason}>
                 {reason.replaceAll("_", " ")} {count}
               </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {health?.env && (
+        <section className="glass mt-3 rounded-3xl p-4">
+          <h2 className="text-sm font-semibold text-white/70">Configuration</h2>
+          <p className="mt-1 text-xs text-white/45">Database: {health.db ?? "starting"}</p>
+          <div className="mt-3 space-y-2">
+            {health.env.map((item) => (
+              <div key={item.name} className="flex items-start justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold">{item.name}</div>
+                  <div className="text-white/40">{item.feature}</div>
+                </div>
+                <span className={item.configured ? "text-mint" : "text-white/35"}>
+                  {item.configured ? "configured" : "not configured"}
+                </span>
+              </div>
             ))}
           </div>
         </section>

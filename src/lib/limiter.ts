@@ -19,6 +19,9 @@ const LIMITS: Record<string, LimitConfig> = {
   logos: { capacity: 3, refillPerSec: 2, minIntervalMs: 250 },
   helius: { capacity: 2, refillPerSec: 1.5, minIntervalMs: 400 },
   birdeye: { capacity: 1, refillPerSec: 0.8, minIntervalMs: 1_200 },
+  solana: { capacity: 2, refillPerSec: 1, minIntervalMs: 400 },
+  x: { capacity: 1, refillPerSec: 0.2, minIntervalMs: 3_000 },
+  telegram: { capacity: 1, refillPerSec: 0.5, minIntervalMs: 1_200 },
 };
 
 interface Job<T> {

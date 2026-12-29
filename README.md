@@ -16,7 +16,35 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Logos for every coin, proxied and cached
 - Per-module telemetry, `/api/health`, `/api/metrics`, in-app Status page
 
-Later phases (architecture is ready, not built): Telegram/push alerts, smart-money watchlist, X social signals.
+- Persistent coin history and a Track record page, plus `/api/track-record` JSON
+- Optional Telegram alerts, manipulation badges, smart-money flags, Helius live pump.fun detection
+- Watchlist, optional iPhone Web Push, saved filters, quick-buy links, optional X mention counts
+
+## Environment
+
+Every feature below is optional. With no extra env vars the radar still runs, stores history in SQLite, and hides keyed features.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | Listen port, default 3000 |
+| `FEED_REFRESH_MS` | Background feed interval |
+| `DATABASE_URL` | Postgres URL. Northflank can inject this from the Postgres addon |
+| `PGHOST` `PGUSER` `PGPASSWORD` `PGDATABASE` `PGPORT` | Alternate Postgres settings if `DATABASE_URL` is unset |
+| `SQLITE_PATH` | SQLite file path when Postgres is unset. Default `./data/radar.sqlite` |
+| `HELIUS_API_KEY` | Holder checks, smarter wallet lookups, pump.fun websocket detection |
+| `BIRDEYE_API_KEY` | Extra market/holder fill |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token |
+| `TELEGRAM_CHAT_ID` | Chat or channel id |
+| `TELEGRAM_MIN_SCORE` | Minimum score for a new-coin alert. Default 70 |
+| `SMART_MONEY_WALLETS` | Comma-separated wallet addresses |
+| `X_BEARER_TOKEN` | X API bearer token for recent mention counts |
+| `VAPID_PUBLIC_KEY` `VAPID_PRIVATE_KEY` | Web Push keys. Generated and saved in the DB if unset |
+| `JUPITER_REFERRAL` `AXIOM_REFERRAL` `PHOTON_REFERRAL` `GMGN_REFERRAL` | Optional referral query params on buy links |
+| `QUALITY_*` | Quality-gate thresholds listed in `.env.example` |
+
+The Status screen shows each of these as configured or not configured.
+
+Migrations run automatically on startup. SQLite data lives on disk and survives process restarts, but a Northflank container filesystem is ephemeral unless a volume is attached. Link Postgres for history that must survive redeploys.
 
 ## Data sources and precedence
 
@@ -121,7 +149,8 @@ The container listens on `$PORT` (default 3000). The service is sized for a smal
    - optional `HELIUS_API_KEY`
    - optional `BIRDEYE_API_KEY`
 6. Health check: HTTP path **`/api/health`**, port 3000. The endpoint stays 200 while the app is serving, even if one upstream is degraded.
-7. Deploy. Open the public URL on iPhone Safari → Share → **Add to Home Screen**.
+7. Optional: link a Northflank Postgres addon so `DATABASE_URL` is set. Without it, history uses SQLite on the container disk.
+8. Deploy. Open the public URL on iPhone Safari → Share → **Add to Home Screen**. Web Push on iPhone needs that installed PWA and iOS 16.4+.
 
 Logs are JSON lines with a `module` field, so a failing fetcher is obvious in Northflank’s log viewer. Use `/api/metrics` if you scrape Prometheus.
 

@@ -120,6 +120,7 @@ export default function TokenPage() {
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
+            <BuyRow mint={token.address} />
             <div className="mt-3 grid grid-cols-3 gap-2">
               <Quick href={token.dexscreenerUrl} label="DexScreener" />
               <Quick
@@ -251,6 +252,26 @@ function Mini({ label, value }: { label: string; value: string }) {
     <div className="rounded-2xl bg-black/25 px-3 py-2">
       <div className="text-[10px] uppercase tracking-wide text-white/35">{label}</div>
       <div className="mt-0.5 text-sm font-semibold tabular">{value}</div>
+    </div>
+  );
+}
+
+function BuyRow({ mint }: { mint: string }) {
+  const [links, setLinks] = useState<{ label: string; href: string }[]>([]);
+  useEffect(() => {
+    fetch(`/api/links?mint=${mint}`)
+      .then((r) => r.json())
+      .then((d) => setLinks(d.links || []))
+      .catch(() => undefined);
+  }, [mint]);
+  if (!links.length) return null;
+  return (
+    <div className="mt-3 grid grid-cols-4 gap-2">
+      {links.map((link) => (
+        <a key={link.label} href={link.href} target="_blank" rel="noreferrer" className="rounded-2xl bg-mint/15 py-2 text-center text-[11px] font-semibold text-mint">
+          {link.label}
+        </a>
+      ))}
     </div>
   );
 }

@@ -20,6 +20,18 @@ export const MODULES: ModuleId[] = [
   "api.metrics",
   "api.status",
   "api.logo",
+  "solana",
+  "x",
+  "db",
+  "history",
+  "telegram",
+  "manipulation",
+  "smartmoney",
+  "helius.stream",
+  "push",
+  "api.track",
+  "api.push",
+  "api.watch",
 ];
 
 interface ModuleState {
@@ -69,11 +81,15 @@ function store(): Map<ModuleId, ModuleState> {
     g.__radarStartedAt = Date.now();
     for (const id of MODULES) {
       const enabled =
-        id === "helius"
+        id === "helius" || id === "helius.stream"
           ? Boolean(process.env.HELIUS_API_KEY)
           : id === "birdeye"
             ? Boolean(process.env.BIRDEYE_API_KEY)
-            : true;
+            : id === "telegram"
+              ? Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
+              : id === "x"
+                ? Boolean(process.env.X_BEARER_TOKEN)
+                : true;
       g.__radarTelemetry.set(id, empty(id, enabled));
     }
   }
