@@ -20,18 +20,24 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: method, method, params }),
     timeoutMs: 10_000,
-    priority: 3,
+    priority: 1,
   });
   if (data.error) throw new Error(data.error.message || "rpc error");
   return data.result as T;
 }
 
+const enrichState = globalThis as typeof globalThis & { __radarEnriching?: boolean };
+
 export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> {
+  if (enrichState.__radarEnriching) return tokens;
+  enrichState.__radarEnriching = true;
   const t0 = Date.now();
-  const top = tokens.slice(0, 8);
+  const deadline = t0 + 10_000;
+  const top = tokens.slice(0, 4);
   const wallets = await loadSmartWallets();
   try {
     for (const token of top) {
+      if (Date.now() > deadline) break;
       const badges: RadarTag[] = [...(token.badges ?? [])];
       let penalty = 0;
 
@@ -96,6 +102,8 @@ export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> 
     recordSuccess("smartmoney", { latencyMs: Date.now() - t0, items: wallets.size });
   } catch (err) {
     recordFailure("manipulation", err, { latencyMs: Date.now() - t0 });
+  } finally {
+    enrichState.__radarEnriching = false;
   }
   return tokens;
 }
@@ -231,10 +239,22 @@ export function startHeliusStream(onMint: (mint: string) => void): void {
   if (g.__radarHeliusWs) return;
   g.__radarHeliusWs = true;
 
+  let attempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleReconnect = () => {
+    if (reconnectTimer) return;
+    const wait = Math.min(60_000, 4_000 * 2 ** Math.min(attempt, 4)) + Math.floor(Math.random() * 500);
+    attempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, wait);
+  };
   const connect = () => {
     try {
       const ws = new WebSocket(`wss://mainnet.helius-rpc.com/?api-key=${key}`);
       ws.addEventListener("open", () => {
+        attempt = 0;
         ws.send(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -252,14 +272,14 @@ export function startHeliusStream(onMint: (mint: string) => void): void {
       });
       ws.addEventListener("close", () => {
         recordFailure("helius.stream", new Error("websocket closed"));
-        setTimeout(connect, 8_000);
+        scheduleReconnect();
       });
       ws.addEventListener("error", () => {
         recordFailure("helius.stream", new Error("websocket error"));
       });
     } catch (err) {
       recordFailure("helius.stream", err);
-      setTimeout(connect, 8_000);
+      scheduleReconnect();
     }
   };
   connect();

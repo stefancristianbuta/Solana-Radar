@@ -48,7 +48,7 @@ export async function fetchJson<T>(
     withRetry(module, async () => {
       const t0 = Date.now();
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 12_000);
+      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
       try {
         const res = await fetch(url, {
           method: opts.method ?? "GET",
