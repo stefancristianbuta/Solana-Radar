@@ -1,4 +1,3 @@
-import { cacheGet, cacheSet } from "./cache";
 import { fetchBuffer } from "./http";
 import { recordCache, recordSuccess } from "./telemetry/registry";
 
@@ -13,10 +12,17 @@ interface CachedLogo {
   buf: Buffer;
   contentType: string;
   placeholder: boolean;
+  lastAccess: number;
 }
+
+const MAX_LOGOS = 80;
+const MAX_LOGO_BYTES = 4_000_000;
+const LOGO_TTL_MS = 6 * 60 * 60_000;
 
 const g = globalThis as typeof globalThis & {
   __radarLogoIndex?: Map<string, LogoRecord>;
+  __radarLogoBytes?: Map<string, CachedLogo & { expiresAt: number }>;
+  __radarLogoInflight?: Map<string, Promise<CachedLogo>>;
 };
 
 function index(): Map<string, LogoRecord> {
@@ -24,7 +30,46 @@ function index(): Map<string, LogoRecord> {
   return g.__radarLogoIndex;
 }
 
+function bytes(): Map<string, CachedLogo & { expiresAt: number }> {
+  if (!g.__radarLogoBytes) g.__radarLogoBytes = new Map();
+  return g.__radarLogoBytes;
+}
+
+function inflight(): Map<string, Promise<CachedLogo>> {
+  if (!g.__radarLogoInflight) g.__radarLogoInflight = new Map();
+  return g.__radarLogoInflight;
+}
+
+function logoBytesUsed(): number {
+  let total = 0;
+  for (const item of bytes().values()) total += item.buf.length;
+  return total;
+}
+
+function evictLogos(): void {
+  const store = bytes();
+  while (store.size > MAX_LOGOS || logoBytesUsed() > MAX_LOGO_BYTES) {
+    let oldestKey: string | null = null;
+    let oldest = Infinity;
+    for (const [key, item] of store) {
+      if (item.lastAccess < oldest) {
+        oldest = item.lastAccess;
+        oldestKey = key;
+      }
+    }
+    if (!oldestKey) break;
+    store.delete(oldestKey);
+  }
+  const idx = index();
+  if (idx.size > 300) {
+    const extra = [...idx.keys()].slice(0, idx.size - 300);
+    for (const key of extra) idx.delete(key);
+  }
+}
+
 export function rememberLogo(rec: LogoRecord): void {
+  const prev = index().get(rec.mint);
+  if (prev?.remoteUrl && !rec.remoteUrl) return;
   index().set(rec.mint, rec);
 }
 
@@ -59,35 +104,60 @@ export function placeholderSvg(mint: string, symbol: string): Buffer {
   return Buffer.from(svg);
 }
 
-export async function resolveLogoBytes(mint: string): Promise<CachedLogo> {
-  const cached = cacheGet<CachedLogo>("logos", `logo:${mint}`);
-  if (cached) return cached;
-
-  const rec = lookupLogo(mint);
-  const symbol = rec?.symbol || mint.slice(0, 3);
-  if (rec?.remoteUrl) {
-    try {
-      let fetched;
-      try {
-        fetched = await fetchBuffer("logos", rec.remoteUrl, 8_000);
-      } catch {
-        await new Promise((r) => setTimeout(r, 400));
-        fetched = await fetchBuffer("logos", rec.remoteUrl, 8_000);
-      }
-      const { buf, contentType } = fetched;
-      const value = { buf, contentType: contentType.startsWith("image/") ? contentType : "image/png", placeholder: false };
-      cacheSet(`logo:${mint}`, value, 30 * 60_000);
-      return value;
-    } catch {
-      // fall through to placeholder
-    }
+function readCached(mint: string): CachedLogo | undefined {
+  const hit = bytes().get(mint);
+  if (!hit || hit.expiresAt < Date.now()) {
+    if (hit) bytes().delete(mint);
+    return undefined;
   }
+  hit.lastAccess = Date.now();
+  recordCache("logos", true);
+  return hit;
+}
 
-  const value = { buf: placeholderSvg(mint, symbol), contentType: "image/svg+xml", placeholder: true };
-  cacheSet(`logo:${mint}`, value, 5 * 60_000);
-  recordCache("logos", false);
-  recordSuccess("logos", { latencyMs: 1, items: 1, cacheHit: false });
-  return value;
+function writeCached(mint: string, value: CachedLogo, ttlMs: number): void {
+  bytes().set(mint, { ...value, expiresAt: Date.now() + ttlMs, lastAccess: Date.now() });
+  evictLogos();
+}
+
+export async function resolveLogoBytes(mint: string): Promise<CachedLogo> {
+  const cached = readCached(mint);
+  if (cached) return cached;
+  const pending = inflight().get(mint);
+  if (pending) return pending;
+
+  const job = (async () => {
+    recordCache("logos", false);
+    const rec = lookupLogo(mint);
+    const symbol = rec?.symbol || mint.slice(0, 3);
+    if (rec?.remoteUrl) {
+      try {
+        const { buf, contentType } = await fetchBuffer("logos", rec.remoteUrl, 8_000);
+        const value = {
+          buf,
+          contentType: contentType.startsWith("image/") ? contentType : "image/png",
+          placeholder: false,
+          lastAccess: Date.now(),
+        };
+        writeCached(mint, value, LOGO_TTL_MS);
+        return value;
+      } catch {
+        // fall through to placeholder
+      }
+    }
+    const value = {
+      buf: placeholderSvg(mint, symbol),
+      contentType: "image/svg+xml",
+      placeholder: true,
+      lastAccess: Date.now(),
+    };
+    writeCached(mint, value, 10 * 60_000);
+    recordSuccess("logos", { latencyMs: 1, items: 1, cacheHit: false });
+    return value;
+  })().finally(() => inflight().delete(mint));
+
+  inflight().set(mint, job);
+  return job;
 }
 
 export function pickLogo(candidates: { url: string | null | undefined; source: string }[]): {
@@ -98,4 +168,8 @@ export function pickLogo(candidates: { url: string | null | undefined; source: s
     if (c.url && /^https?:\/\//i.test(c.url)) return { url: c.url, source: c.source };
   }
   return { url: null, source: null };
+}
+
+export function logoCacheStats(): { entries: number; bytes: number } {
+  return { entries: bytes().size, bytes: logoBytesUsed() };
 }

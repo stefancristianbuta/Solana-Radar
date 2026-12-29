@@ -34,10 +34,17 @@ export default function TokenPage() {
       }
     };
     void load(true).then(() => load(false));
-    const id = setInterval(load, 15_000);
+    const id = setInterval(() => {
+      if (!document.hidden) void load(false);
+    }, 20_000);
+    const onVis = () => {
+      if (!document.hidden) void load(false);
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       alive = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [address]);
 

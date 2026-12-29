@@ -184,6 +184,14 @@ export interface ModuleHealth {
   itemsProcessed: number;
 }
 
+export interface QualityDropStats {
+  considered: number;
+  kept: number;
+  dropped: number;
+  heldByHysteresis: number;
+  byReason: Record<string, number>;
+}
+
 export interface HealthPayload {
   status: "ok" | "degraded" | "unhealthy";
   uptimeSec: number;
@@ -191,4 +199,5 @@ export interface HealthPayload {
   feedUpdatedAt: string | null;
   tokenCount: number;
   modules: Record<string, ModuleHealth>;
+  quality: QualityDropStats | null;
 }

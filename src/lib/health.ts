@@ -6,20 +6,25 @@ export function buildHealth(): HealthPayload {
   startFeedLoop();
   const modules = snapshotAll();
   const meta = feedMeta();
-  const core = ["dexscreener", "jupiter", "feed"];
-  const coreDown = core.every((id) => modules[id]?.status === "down");
-  const anyDegraded = Object.values(modules).some((m) => m.status === "degraded" || m.status === "down");
   const age = meta.updatedAt ? Date.now() - Date.parse(meta.updatedAt) : null;
+  const uptime = Date.now() - startedAt();
+  const coreDown =
+    (modules.dexscreener?.status === "down" && modules.jupiter?.status === "down") ||
+    modules.feed?.status === "down";
+
   let status: HealthPayload["status"] = "ok";
-  if (coreDown && meta.tokenCount === 0) status = "unhealthy";
-  else if (anyDegraded || (age != null && age > 120_000) || meta.tokenCount === 0) status = "degraded";
+  if (uptime > 90_000 && meta.tokenCount === 0 && coreDown) status = "unhealthy";
+  else if (coreDown || (age != null && age > 180_000) || (uptime > 90_000 && meta.tokenCount === 0)) {
+    status = "degraded";
+  }
 
   return {
     status,
-    uptimeSec: Math.round((Date.now() - startedAt()) / 1000),
+    uptimeSec: Math.round(uptime / 1000),
     startedAt: new Date(startedAt()).toISOString(),
     feedUpdatedAt: meta.updatedAt,
     tokenCount: meta.tokenCount,
     modules,
+    quality: meta.quality,
   };
 }

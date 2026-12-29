@@ -1,5 +1,5 @@
 import { cached } from "../cache";
-import { fetchJson, num, sleep } from "../http";
+import { fetchJson, num } from "../http";
 import type { WindowStats } from "../types";
 
 const BASE = "https://api.geckoterminal.com/api/v2";
@@ -80,15 +80,15 @@ export interface GtTokenInfo {
   } | null;
 }
 
-let lastCall = 0;
-
-async function gtGet<T>(path: string, ttlMs: number, items?: (v: T) => number): Promise<T> {
+async function gtGet<T>(path: string, ttlMs: number, items?: (v: T) => number, priority = 6): Promise<T> {
   return cached("geckoterminal", `gt:${path}`, ttlMs, async () => {
-    const wait = 6_200 - (Date.now() - lastCall);
-    if (wait > 0) await sleep(wait);
-    lastCall = Date.now();
-    return fetchJson<T>("geckoterminal", `${BASE}${path}`, { headers: HEADERS, items, timeoutMs: 15_000 });
-  });
+    return fetchJson<T>("geckoterminal", `${BASE}${path}`, {
+      headers: HEADERS,
+      items,
+      timeoutMs: 15_000,
+      priority,
+    });
+  }, ttlMs * 8);
 }
 
 function mintFromRel(id?: string): string | null {
@@ -146,8 +146,9 @@ function parsePools(payload: { data?: GtPool[]; included?: GtIncluded[] }): GtDi
 export async function fetchNewPools(): Promise<GtDiscovered[]> {
   const data = await gtGet<{ data?: GtPool[]; included?: GtIncluded[] }>(
     "/networks/solana/new_pools?page=1&include=base_token,quote_token,dex",
-    30_000,
+    90_000,
     (v) => v.data?.length ?? 0,
+    9,
   );
   return parsePools(data);
 }
@@ -155,7 +156,7 @@ export async function fetchNewPools(): Promise<GtDiscovered[]> {
 export async function fetchTrending(duration: "5m" | "1h"): Promise<GtDiscovered[]> {
   const data = await gtGet<{ data?: GtPool[]; included?: GtIncluded[] }>(
     `/networks/solana/trending_pools?duration=${duration}&include=base_token,quote_token,dex`,
-    30_000,
+    60_000,
     (v) => v.data?.length ?? 0,
   );
   return parsePools(data);
@@ -164,8 +165,9 @@ export async function fetchTrending(duration: "5m" | "1h"): Promise<GtDiscovered
 export async function fetchDexPools(dex: string): Promise<GtDiscovered[]> {
   const data = await gtGet<{ data?: GtPool[]; included?: GtIncluded[] }>(
     `/networks/solana/dexes/${dex}/pools?page=1&include=base_token,quote_token,dex`,
-    40_000,
+    75_000,
     (v) => v.data?.length ?? 0,
+    7,
   );
   return parsePools(data);
 }
@@ -177,7 +179,7 @@ export async function fetchTokensMulti(mints: string[]): Promise<
   const slice = mints.slice(0, 30);
   const data = await gtGet<{
     data?: { attributes?: { address?: string; image_url?: string | null; name?: string; symbol?: string; launchpad_details?: GtTokenInfo["launchpad_details"] } }[];
-  }>(`/networks/solana/tokens/multi/${slice.join(",")}`, 60_000, (v) => v.data?.length ?? 0);
+  }>(`/networks/solana/tokens/multi/${slice.join(",")}`, 180_000, (v) => v.data?.length ?? 0, 3);
   return (data.data ?? []).map((row) => ({
     mint: row.attributes?.address || "",
     imageUrl: row.attributes?.image_url ?? null,
@@ -191,7 +193,9 @@ export async function fetchTokenInfo(mint: string): Promise<GtTokenInfo | null> 
   try {
     const data = await gtGet<{ data?: { attributes?: GtTokenInfo } }>(
       `/networks/solana/tokens/${mint}/info`,
-      120_000,
+      300_000,
+      undefined,
+      4,
     );
     return data.data?.attributes ?? null;
   } catch {
@@ -203,8 +207,9 @@ export async function fetchTokenPools(mint: string): Promise<GtDiscovered[]> {
   try {
     const data = await gtGet<{ data?: GtPool[]; included?: GtIncluded[] }>(
       `/networks/solana/tokens/${mint}/pools?page=1&include=base_token,dex`,
-      60_000,
+      180_000,
       (v) => v.data?.length ?? 0,
+      4,
     );
     return parsePools(data);
   } catch {

@@ -159,13 +159,13 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     null;
 
   const logo = pickLogo([
-    { url: input.gtInfo?.image_url || gt?.imageUrl, source: "geckoterminal" },
     { url: pair?.info?.imageUrl || iconUrl(input.dsProfile?.icon), source: "dexscreener" },
     { url: input.jup?.icon, source: "jupiter" },
     { url: input.pump?.image_uri, source: "pumpfun" },
-    { url: input.carbium?.logo_status === "ok" ? input.carbium.logo_url : input.carbium?.logo_url, source: "carbium" },
+    { url: input.carbium?.logo_url, source: "carbium" },
     { url: input.metaplex?.image, source: "metaplex" },
     { url: input.rug?.fileMeta?.image, source: "rugcheck" },
+    { url: input.gtInfo?.image_url || gt?.imageUrl, source: "geckoterminal" },
   ]);
 
   const name =

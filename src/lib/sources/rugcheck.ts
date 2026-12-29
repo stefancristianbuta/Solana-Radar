@@ -32,20 +32,19 @@ export interface RugReport {
   deployPlatform?: string | null;
 }
 
-let lastCall = 0;
-
-async function rcGet<T>(path: string, ttlMs: number): Promise<T> {
-  return cached("rugcheck", `rc:${path}`, ttlMs, async () => {
-    const wait = 360 - (Date.now() - lastCall);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastCall = Date.now();
-    return fetchJson<T>("rugcheck", `${BASE}${path}`, { timeoutMs: 12_000 });
-  });
+async function rcGet<T>(path: string, ttlMs: number, priority = 5): Promise<T> {
+  return cached(
+    "rugcheck",
+    `rc:${path}`,
+    ttlMs,
+    async () => fetchJson<T>("rugcheck", `${BASE}${path}`, { timeoutMs: 12_000, priority }),
+    ttlMs * 4,
+  );
 }
 
 export async function fetchSummary(mint: string): Promise<RugSummary | null> {
   try {
-    const data = await rcGet<RugSummary>(`/tokens/${mint}/report/summary`, 180_000);
+    const data = await rcGet<RugSummary>(`/tokens/${mint}/report/summary`, 300_000, 7);
     return { ...data, mint };
   } catch {
     return null;
@@ -54,7 +53,7 @@ export async function fetchSummary(mint: string): Promise<RugSummary | null> {
 
 export async function fetchReport(mint: string): Promise<RugReport | null> {
   try {
-    return await rcGet<RugReport>(`/tokens/${mint}/report`, 180_000);
+    return await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, 4);
   } catch {
     return null;
   }

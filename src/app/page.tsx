@@ -25,24 +25,45 @@ export default function FeedPage() {
 
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
     const load = async () => {
+      if (document.hidden) return;
       try {
         const res = await fetch("/api/feed", { cache: "no-store" });
         if (!res.ok) throw new Error(`Feed HTTP ${res.status}`);
         const data = (await res.json()) as FeedPayload;
-        if (alive) {
-          setFeed(data);
-          setError(null);
-        }
+        if (!alive) return;
+        setFeed((prev) => {
+          if (!prev) return data;
+          if (!data.tokens.length && prev.tokens.length) return { ...data, tokens: prev.tokens, counts: prev.counts };
+          return data;
+        });
+        setError(null);
       } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : "Feed unavailable");
+        if (alive) setError((prev) => prev ?? (err instanceof Error ? err.message : "Feed unavailable"));
       }
     };
+
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        await load();
+        if (alive) schedule();
+      }, 15_000);
+    };
+
+    const onVis = () => {
+      if (!document.hidden) void load();
+    };
+
     void load();
-    const id = setInterval(load, 12_000);
+    schedule();
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       alive = false;
-      clearInterval(id);
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -113,6 +134,7 @@ export default function FeedPage() {
 
       {error && <p className="mb-3 text-sm text-rose">{error}</p>}
       {!feed && !error && <SkeletonList />}
+      {error && feed && <p className="mb-3 text-xs text-white/40">Showing last good snapshot.</p>}
 
       <div className="space-y-3">
         {tokens.map((token, i) => (
@@ -150,7 +172,7 @@ function TokenCard({ token, delay }: { token: RadarToken; delay: number }) {
   return (
     <Link
       href={`/token/${token.address}`}
-      className="glass rise block rounded-3xl p-3.5 transition active:scale-[0.99]"
+      className="glass token-card rise block rounded-3xl p-3.5 transition active:scale-[0.99]"
       style={{ animationDelay: `${Math.min(delay, 12) * 30}ms` }}
     >
       <div className="flex items-center gap-3">
