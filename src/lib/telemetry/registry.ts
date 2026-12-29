@@ -170,9 +170,13 @@ function deriveStatus(s: ModuleState): ModuleStatus {
   const now = Date.now();
   const successAge = s.lastSuccessAt != null ? now - s.lastSuccessAt : Number.POSITIVE_INFINITY;
   const failAge = s.lastFailureAt != null ? now - s.lastFailureAt : Number.POSITIVE_INFINITY;
-  // A recovered blip or a single 429 must not mark the module degraded.
+  const failedAfterSuccess =
+    s.lastFailureAt != null && (s.lastSuccessAt == null || s.lastFailureAt > s.lastSuccessAt);
+  if (failedAfterSuccess && failAge < 180_000) {
+    return failAge < 60_000 && s.errorCount >= 3 && successAge >= 180_000 ? "down" : "degraded";
+  }
   if (successAge < 180_000) return "ok";
-  if (failAge < 180_000 && successAge >= 180_000) return failAge < 60_000 && s.errorCount >= 3 ? "down" : "degraded";
+  if (failAge < 180_000) return "degraded";
   if (s.lastSuccessAt && successAge >= 180_000) return "degraded";
   return "ok";
 }

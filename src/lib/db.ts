@@ -102,17 +102,26 @@ async function openSqlite(): Promise<DbClient> {
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA busy_timeout = 3000");
-  const toSqlite = (sql: string) => sql.replace(/\$\d+/g, "?");
+  const bind = (sql: string, params: SqlValue[]) => {
+    const ordered: SqlValue[] = [];
+    const converted = sql.replace(/\$(\d+)/g, (_, n: string) => {
+      ordered.push(params[Number(n) - 1] ?? null);
+      return "?";
+    });
+    return { converted, ordered };
+  };
   return {
     kind: "sqlite",
     async exec(sql) {
       db.exec(sql);
     },
     async all<T>(sql: string, params: SqlValue[] = []) {
-      return db.prepare(toSqlite(sql)).all(...params) as T[];
+      const bound = bind(sql, params);
+      return db.prepare(bound.converted).all(...bound.ordered) as T[];
     },
     async run(sql, params = []) {
-      db.prepare(toSqlite(sql)).run(...params);
+      const bound = bind(sql, params);
+      db.prepare(bound.converted).run(...bound.ordered);
     },
   };
 }

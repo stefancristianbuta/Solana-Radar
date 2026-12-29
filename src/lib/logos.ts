@@ -15,8 +15,8 @@ interface CachedLogo {
   lastAccess: number;
 }
 
-const MAX_LOGOS = 80;
-const MAX_LOGO_BYTES = 4_000_000;
+const MAX_LOGOS = 48;
+const MAX_LOGO_BYTES = 2_000_000;
 const LOGO_TTL_MS = 6 * 60 * 60_000;
 
 const g = globalThis as typeof globalThis & {

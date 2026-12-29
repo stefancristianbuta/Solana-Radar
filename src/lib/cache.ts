@@ -8,7 +8,7 @@ interface Entry<T> {
   lastAccess: number;
 }
 
-const MAX_ENTRIES = 250;
+const MAX_ENTRIES = 120;
 
 const g = globalThis as typeof globalThis & {
   __radarCache?: Map<string, Entry<unknown>>;
