@@ -121,6 +121,11 @@ export function recordSuccess(
   });
 }
 
+export function recordRateLimitHit(id: ModuleId): void {
+  const s = state(id);
+  s.rateLimitHits += 1;
+}
+
 export function recordFailure(
   id: ModuleId,
   error: unknown,
@@ -135,7 +140,7 @@ export function recordFailure(
     s.latencySumMs += opts.latencyMs;
     s.latencyCount += 1;
   }
-  if (opts.rateLimited) s.rateLimitHits += 1;
+  // Rate-limit hits are counted once in the limiter when a 429 is observed.
   log(opts.rateLimited ? "warn" : "error", id, opts.rateLimited ? "rate_limited" : "failure", {
     latencyMs: opts.latencyMs != null ? Math.round(opts.latencyMs) : null,
     error: s.lastError,
@@ -147,12 +152,12 @@ function deriveStatus(s: ModuleState): ModuleStatus {
   if (!s.enabled) return "disabled";
   if (!s.lastSuccessAt && !s.lastFailureAt) return "idle";
   const now = Date.now();
-  const recentFail = s.lastFailureAt != null && now - s.lastFailureAt < 90_000;
-  const recentOk = s.lastSuccessAt != null && now - s.lastSuccessAt < 180_000;
-  if (recentFail && !recentOk) return "down";
-  if (recentFail && recentOk) return "degraded";
-  if (!recentOk && s.lastSuccessAt) return "degraded";
-  if (s.lastLatencyMs != null && s.lastLatencyMs > 8_000) return "degraded";
+  const successAge = s.lastSuccessAt != null ? now - s.lastSuccessAt : Number.POSITIVE_INFINITY;
+  const failAge = s.lastFailureAt != null ? now - s.lastFailureAt : Number.POSITIVE_INFINITY;
+  // A recovered blip or a single 429 must not mark the module degraded.
+  if (successAge < 180_000) return "ok";
+  if (failAge < 180_000 && successAge >= 180_000) return failAge < 60_000 && s.errorCount >= 3 ? "down" : "degraded";
+  if (s.lastSuccessAt && successAge >= 180_000) return "degraded";
   return "ok";
 }
 

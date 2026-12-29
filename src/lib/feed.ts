@@ -16,13 +16,13 @@ import {
   fetchNewPools,
   fetchTokenInfo,
   fetchTokenPools,
-  fetchTokensMulti,
   fetchTrending,
   type GtDiscovered,
 } from "./sources/geckoterminal";
 import { fetchRecent, fetchTokens as fetchJupTokens, fetchTopTraded, type JupToken } from "./sources/jupiter";
 import { fetchCurrentlyLive, type PumpCoin } from "./sources/pumpfun";
 import { fetchNewTokens, fetchReport, fetchSummary, type RugReport, type RugSummary } from "./sources/rugcheck";
+import { emptyQualityStats, evaluateQuality, loadThresholds, type QualityStats } from "./quality";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
 import { log } from "./telemetry/log";
 import type { FeedPayload, RadarToken, TokenDetailPayload } from "./types";
@@ -36,9 +36,15 @@ interface FeedState {
   started: boolean;
   timer: ReturnType<typeof setInterval> | null;
   gtTick: number;
+  lastGood: RadarToken[];
+  quality: QualityStats;
+  hysteresis: Map<string, { inFeed: boolean; failStreak: number; lastLiq: number | null }>;
 }
 
-const g = globalThis as typeof globalThis & { __radarFeed?: FeedState };
+const g = globalThis as typeof globalThis & {
+  __radarFeed?: FeedState;
+  __radarDetailCache?: Map<string, { payload: TokenDetailPayload; expiresAt: number }>;
+};
 
 function state(): FeedState {
   if (!g.__radarFeed) {
@@ -51,15 +57,27 @@ function state(): FeedState {
       started: false,
       timer: null,
       gtTick: 0,
+      lastGood: [],
+      quality: emptyQualityStats(),
+      hysteresis: new Map(),
     };
   }
   return g.__radarFeed;
+}
+
+function detailCache(): Map<string, { payload: TokenDetailPayload; expiresAt: number }> {
+  if (!g.__radarDetailCache) g.__radarDetailCache = new Map();
+  return g.__radarDetailCache;
 }
 
 function indexProfiles(rows: DsProfile[]): Map<string, DsProfile> {
   const map = new Map<string, DsProfile>();
   for (const row of rows) map.set(row.tokenAddress, row);
   return map;
+}
+
+function chartUrl(pairAddress: string): string {
+  return `https://dexscreener.com/solana/${pairAddress}?embed=1&theme=dark&trades=0&info=0&tabs=0&chartLeftToolbar=0&chartTheme=dark&chartStyle=1&chartType=usd&interval=15`;
 }
 
 async function discover(): Promise<{
@@ -103,13 +121,16 @@ async function discover(): Promise<{
   for (const row of rugNew) mints.add(row.mint);
 
   const s = state();
-  const gtJobs: Promise<GtDiscovered[]>[] = [fetchNewPools().catch(() => [])];
-  const tick = s.gtTick++ % 4;
-  if (tick === 0) gtJobs.push(fetchTrending("5m").catch(() => []));
-  if (tick === 1) gtJobs.push(fetchTrending("1h").catch(() => []));
-  if (tick === 2) gtJobs.push(fetchDexPools("pumpswap").catch(() => []));
-  if (tick === 3) gtJobs.push(fetchDexPools("meteora").catch(() => []));
-  const gtLists = await Promise.all(gtJobs);
+  const tick = s.gtTick++ % 5;
+  let gtLists: GtDiscovered[][] = [];
+  try {
+    if (tick === 0 || tick === 3) gtLists = [await fetchNewPools()];
+    else if (tick === 1) gtLists = [await fetchTrending("5m")];
+    else if (tick === 2) gtLists = [await fetchTrending("1h")];
+    else gtLists = [await fetchDexPools(tick === 4 ? "pumpswap" : "meteora")];
+  } catch {
+    gtLists = [];
+  }
   for (const list of gtLists) {
     for (const row of list) {
       if (isQuoteMint(row.mint)) continue;
@@ -119,13 +140,63 @@ async function discover(): Promise<{
     }
   }
 
+  for (const prev of s.lastGood) mints.add(prev.address);
+
   return {
-    mints: [...mints].filter((m) => m && !isQuoteMint(m)).slice(0, 90),
+    mints: [...mints].filter((m) => m && !isQuoteMint(m)).slice(0, 120),
     gtByMint,
     jupByMint,
     pumpByMint,
     profiles: profileMap,
   };
+}
+
+function applyQualityGate(tokens: RadarToken[], s: FeedState): RadarToken[] {
+  const thresholds = loadThresholds();
+  const stats = emptyQualityStats();
+  stats.considered = tokens.length;
+  const kept: RadarToken[] = [];
+  const seen = new Set<string>();
+
+  for (const token of tokens) {
+    seen.add(token.address);
+    const prev = s.hysteresis.get(token.address);
+    const stay = Boolean(prev?.inFeed);
+    const decision = evaluateQuality(token, {
+      stay,
+      prevLiquidity: prev?.lastLiq ?? null,
+      thresholds,
+    });
+    if (decision.pass) {
+      kept.push(token);
+      s.hysteresis.set(token.address, { inFeed: true, failStreak: 0, lastLiq: token.liquidityUsd });
+      continue;
+    }
+    for (const reason of decision.reasons) stats.byReason[reason] += 1;
+    const failStreak = (prev?.failStreak ?? 0) + 1;
+    if (stay && failStreak < thresholds.hysteresisFails) {
+      kept.push(token);
+      stats.heldByHysteresis += 1;
+      s.hysteresis.set(token.address, { inFeed: true, failStreak, lastLiq: token.liquidityUsd });
+    } else {
+      stats.dropped += 1;
+      s.hysteresis.set(token.address, { inFeed: false, failStreak, lastLiq: token.liquidityUsd });
+    }
+  }
+
+  for (const [mint, state] of s.hysteresis) {
+    if (!seen.has(mint) && !state.inFeed) s.hysteresis.delete(mint);
+  }
+  if (s.hysteresis.size > 400) {
+    const extra = [...s.hysteresis.keys()].slice(0, s.hysteresis.size - 400);
+    for (const mint of extra) s.hysteresis.delete(mint);
+  }
+
+  stats.kept = kept.length;
+  s.quality = stats;
+  return kept
+    .sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0))
+    .slice(0, 90);
 }
 
 export async function refreshFeed(): Promise<void> {
@@ -137,10 +208,9 @@ export async function refreshFeed(): Promise<void> {
     const found = await discover();
     s.discovered = found.mints.length;
 
-    const [pairs, jupRows, gtImages] = await Promise.all([
+    const [pairs, jupRows] = await Promise.all([
       fetchTokens(found.mints).catch(() => [] as DsPair[]),
       fetchJupTokens(found.mints).catch(() => [] as JupToken[]),
-      fetchTokensMulti(found.mints.filter((m) => !found.gtByMint.get(m)?.imageUrl)).catch(() => []),
     ]);
 
     const pairsByMint = new Map<string, DsPair[]>();
@@ -152,27 +222,6 @@ export async function refreshFeed(): Promise<void> {
       pairsByMint.set(mint, list);
     }
     for (const row of jupRows) found.jupByMint.set(row.id, row);
-    for (const row of gtImages) {
-      if (!row.mint) continue;
-      const prev = found.gtByMint.get(row.mint);
-      if (prev && !prev.imageUrl && row.imageUrl) prev.imageUrl = row.imageUrl;
-      else if (!prev && row.imageUrl) {
-        found.gtByMint.set(row.mint, {
-          mint: row.mint,
-          pairAddress: row.mint,
-          name: row.name || "Unknown",
-          symbol: row.symbol || "???",
-          dexId: "unknown",
-          imageUrl: row.imageUrl,
-          priceUsd: null,
-          fdv: null,
-          marketCap: null,
-          liquidityUsd: null,
-          createdAt: null,
-          windows: {},
-        });
-      }
-    }
 
     const prelim: RadarToken[] = [];
     for (const mint of found.mints) {
@@ -188,7 +237,7 @@ export async function refreshFeed(): Promise<void> {
     }
 
     prelim.sort((a, b) => b.score - a.score);
-    const safetyTargets = prelim.slice(0, 24);
+    const safetyTargets = prelim.slice(0, 20);
     const summaries = new Map<string, RugSummary>();
     for (const token of safetyTargets) {
       const summary = await fetchSummary(token.address);
@@ -211,19 +260,31 @@ export async function refreshFeed(): Promise<void> {
           });
           if (merged) out.push(merged);
         }
-        out.sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0));
-        return out;
+        const gated = applyQualityGate(out, s);
+        if (!gated.length && s.lastGood.length) return s.lastGood;
+        return gated;
       },
       (rows) => rows.length,
     );
 
+    if (!scored.length && s.lastGood.length) {
+      log("warn", "feed", "kept_last_good", { tokens: s.lastGood.length });
+      recordSuccess("feed", { latencyMs: Date.now() - t0, items: s.lastGood.length });
+      return;
+    }
+
     s.tokens = scored;
+    s.lastGood = scored;
     s.byMint = new Map(scored.map((t) => [t.address, t]));
     s.updatedAt = new Date().toISOString();
     recordSuccess("feed", { latencyMs: Date.now() - t0, items: scored.length });
     log("info", "feed", "refreshed", { tokens: scored.length, discovered: found.mints.length });
   } catch (err) {
     recordFailure("feed", err, { latencyMs: Date.now() - t0 });
+    if (s.lastGood.length) {
+      s.tokens = s.lastGood;
+      log("warn", "feed", "refresh_failed_kept_last_good", { tokens: s.lastGood.length });
+    }
   } finally {
     s.refreshing = false;
   }
@@ -233,7 +294,7 @@ export function startFeedLoop(): void {
   const s = state();
   if (s.started) return;
   s.started = true;
-  const interval = Math.max(15_000, Number(process.env.FEED_REFRESH_MS || 25_000));
+  const interval = Math.max(20_000, Number(process.env.FEED_REFRESH_MS || 30_000));
   log("info", "feed", "loop_start", { intervalMs: interval });
   void refreshFeed();
   s.timer = setInterval(() => {
@@ -245,25 +306,25 @@ export function getFeed(): FeedPayload {
   startFeedLoop();
   const s = state();
   const modules = snapshotAll();
-  const watch = ["dexscreener", "geckoterminal", "jupiter", "rugcheck", "pumpfun"];
-  const degradedSources = watch.filter((id) => {
-    const st = modules[id]?.status;
-    return st === "degraded" || st === "down";
-  });
+  const watch = ["dexscreener", "jupiter", "feed"];
+  const degradedSources = watch.filter((id) => modules[id]?.status === "down");
   return {
     updatedAt: s.updatedAt,
     refreshing: s.refreshing,
     degraded: degradedSources.length > 0,
     degradedSources,
-    tokens: s.tokens,
-    counts: { discovered: s.discovered, scored: s.tokens.length },
+    tokens: s.tokens.length ? s.tokens : s.lastGood,
+    counts: { discovered: s.discovered, scored: (s.tokens.length ? s.tokens : s.lastGood).length },
   };
 }
 
 export async function getTokenDetail(mint: string): Promise<TokenDetailPayload | null> {
   startFeedLoop();
+  const cached = detailCache().get(mint);
+  if (cached && cached.expiresAt > Date.now()) return cached.payload;
+
   const s = state();
-  const cached = s.byMint.get(mint);
+  const feedToken = s.byMint.get(mint);
 
   const [pairs, jupRows, rug, summary, pumpLive, carbium, helius, birdeye] = await Promise.all([
     fetchTokenPairs(mint).catch(() => [] as DsPair[]),
@@ -276,12 +337,12 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
     fetchBirdeye(mint),
   ]);
 
-  const needGt = !cached?.description || !cached?.imageUrl || pairs.length === 0;
+  const needGt = !feedToken?.description && pairs.length === 0;
   const [gtInfo, gtPools] = needGt
     ? await Promise.all([fetchTokenInfo(mint), fetchTokenPools(mint)])
     : [null, [] as Awaited<ReturnType<typeof fetchTokenPools>>];
 
-  const metaplex = carbium?.metaplex_uri ? await fetchMetaplex(carbium.metaplex_uri) : null;
+  const metaplex = !feedToken?.description && carbium?.metaplex_uri ? await fetchMetaplex(carbium.metaplex_uri) : null;
   const pump = pumpLive.find((c) => c.mint === mint) ?? null;
   const merged = mergeToken({
     mint,
@@ -299,33 +360,39 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
     birdeye,
   });
 
-  const token = merged ?? cached ?? null;
+  const token = merged ?? feedToken ?? null;
   if (!token) return null;
-  if (cached) {
-    token.description = token.description || cached.description;
-    token.imageUrl = token.imageUrl || cached.imageUrl;
-    token.logoSource = token.logoSource || cached.logoSource;
-    if (!token.socials.length) token.socials = cached.socials;
-    if (!token.websites.length) token.websites = cached.websites;
+  if (feedToken) {
+    token.description = token.description || feedToken.description;
+    token.imageUrl = token.imageUrl || feedToken.imageUrl;
+    token.logoSource = token.logoSource || feedToken.logoSource;
+    if (!token.socials.length) token.socials = feedToken.socials;
+    if (!token.websites.length) token.websites = feedToken.websites;
   }
   s.byMint.set(mint, token);
-  return {
-    token,
-    chartUrl: `https://dexscreener.com/solana/${token.pairAddress}?embed=1&theme=dark&trades=0&info=0&tabs=0&chartLeftToolbar=0&chartTheme=dark&chartStyle=1&chartType=usd&interval=15`,
-  };
+  const payload = { token, chartUrl: chartUrl(token.pairAddress) };
+  detailCache().set(mint, { payload, expiresAt: Date.now() + 45_000 });
+  if (detailCache().size > 80) {
+    const first = detailCache().keys().next().value;
+    if (first) detailCache().delete(first);
+  }
+  return payload;
 }
 
 export function getCachedToken(mint: string): TokenDetailPayload | null {
   startFeedLoop();
+  const detail = detailCache().get(mint);
+  if (detail && detail.expiresAt > Date.now()) return detail.payload;
   const token = state().byMint.get(mint);
   if (!token) return null;
-  return {
-    token,
-    chartUrl: `https://dexscreener.com/solana/${token.pairAddress}?embed=1&theme=dark&trades=0&info=0&tabs=0&chartLeftToolbar=0&chartTheme=dark&chartStyle=1&chartType=usd&interval=15`,
-  };
+  return { token, chartUrl: chartUrl(token.pairAddress) };
 }
 
-export function feedMeta(): { updatedAt: string | null; tokenCount: number } {
+export function feedMeta(): { updatedAt: string | null; tokenCount: number; quality: QualityStats } {
   const s = state();
-  return { updatedAt: s.updatedAt, tokenCount: s.tokens.length };
+  return {
+    updatedAt: s.updatedAt,
+    tokenCount: s.tokens.length || s.lastGood.length,
+    quality: s.quality,
+  };
 }

@@ -1,14 +1,35 @@
 import type { ModuleId } from "./types";
+import { noteRateLimit, parseRetryAfter, schedule } from "./limiter";
 import { recordFailure, recordSuccess } from "./telemetry/registry";
 
 const UA = "SolanaRadar/1.0 (+https://github.com/stefancristianbuta/Solana-Radar)";
 
 export class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  retryAfterMs?: number;
+  constructor(status: number, message: string, retryAfterMs?: number) {
     super(message);
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+async function withRetry<T>(module: ModuleId, run: () => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      lastErr = err;
+      const limited = err instanceof HttpError && err.status === 429;
+      if (limited) noteRateLimit(module, err.retryAfterMs);
+      const maxAttempts = module === "geckoterminal" ? 1 : 3;
+      if (!limited || attempt >= maxAttempts - 1) break;
+      const wait = Math.max(err.retryAfterMs ?? 0, 800 * 2 ** attempt) + Math.floor(Math.random() * 250);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+  throw lastErr;
 }
 
 export async function fetchJson<T>(
@@ -20,45 +41,50 @@ export async function fetchJson<T>(
     method?: string;
     body?: string;
     items?: (value: T) => number;
+    priority?: number;
   } = {},
 ): Promise<T> {
-  const t0 = Date.now();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 12_000);
-  try {
-    const res = await fetch(url, {
-      method: opts.method ?? "GET",
-      headers: {
-        Accept: "application/json",
-        "User-Agent": UA,
-        ...(opts.headers ?? {}),
-      },
-      body: opts.body,
-      signal: ctrl.signal,
-      cache: "no-store",
-    });
-    if (res.status === 429) {
-      throw new HttpError(429, `429 rate limit from ${module}`);
-    }
-    if (!res.ok) {
-      throw new HttpError(res.status, `${module} HTTP ${res.status} for ${url}`);
-    }
-    const value = (await res.json()) as T;
-    recordSuccess(module, {
-      latencyMs: Date.now() - t0,
-      items: opts.items ? opts.items(value) : undefined,
-      cacheHit: false,
-    });
-    return value;
-  } catch (err) {
-    const rateLimited =
-      (err instanceof HttpError && err.status === 429) ||
-      (err instanceof Error && /429|rate.?limit/i.test(err.message));
-    recordFailure(module, err, { latencyMs: Date.now() - t0, rateLimited });
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
+  return schedule(module, { key: `${opts.method ?? "GET"}:${url}`, priority: opts.priority ?? 5 }, () =>
+    withRetry(module, async () => {
+      const t0 = Date.now();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 12_000);
+      try {
+        const res = await fetch(url, {
+          method: opts.method ?? "GET",
+          headers: {
+            Accept: "application/json",
+            "User-Agent": UA,
+            ...(opts.headers ?? {}),
+          },
+          body: opts.body,
+          signal: ctrl.signal,
+          cache: "no-store",
+        });
+        if (res.status === 429) {
+          throw new HttpError(429, `429 rate limit from ${module}`, parseRetryAfter(res.headers.get("retry-after")));
+        }
+        if (!res.ok) {
+          throw new HttpError(res.status, `${module} HTTP ${res.status} for ${url}`);
+        }
+        const value = (await res.json()) as T;
+        recordSuccess(module, {
+          latencyMs: Date.now() - t0,
+          items: opts.items ? opts.items(value) : undefined,
+          cacheHit: false,
+        });
+        return value;
+      } catch (err) {
+        const rateLimited =
+          (err instanceof HttpError && err.status === 429) ||
+          (err instanceof Error && /429|rate.?limit/i.test(err.message));
+        recordFailure(module, err, { latencyMs: Date.now() - t0, rateLimited });
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
 }
 
 export async function fetchBuffer(
@@ -66,32 +92,38 @@ export async function fetchBuffer(
   url: string,
   timeoutMs = 10_000,
 ): Promise<{ buf: Buffer; contentType: string }> {
-  const t0 = Date.now();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: "image/*,*/*" },
-      signal: ctrl.signal,
-      cache: "no-store",
-      redirect: "follow",
-    });
-    if (res.status === 429) throw new HttpError(429, `429 rate limit from ${module}`);
-    if (!res.ok) throw new HttpError(res.status, `${module} HTTP ${res.status}`);
-    const contentType = res.headers.get("content-type") || "image/png";
-    const arr = Buffer.from(await res.arrayBuffer());
-    if (arr.length < 32 || arr.length > 2_500_000) {
-      throw new Error(`logo payload size ${arr.length}`);
-    }
-    recordSuccess(module, { latencyMs: Date.now() - t0, items: 1, cacheHit: false });
-    return { buf: arr, contentType };
-  } catch (err) {
-    const rateLimited = err instanceof HttpError && err.status === 429;
-    recordFailure(module, err, { latencyMs: Date.now() - t0, rateLimited });
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
+  return schedule(module, { key: `BUF:${url}`, priority: 2 }, () =>
+    withRetry(module, async () => {
+      const t0 = Date.now();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, {
+          headers: { "User-Agent": UA, Accept: "image/*,*/*" },
+          signal: ctrl.signal,
+          cache: "no-store",
+          redirect: "follow",
+        });
+        if (res.status === 429) {
+          throw new HttpError(429, `429 rate limit from ${module}`, parseRetryAfter(res.headers.get("retry-after")));
+        }
+        if (!res.ok) throw new HttpError(res.status, `${module} HTTP ${res.status}`);
+        const contentType = res.headers.get("content-type") || "image/png";
+        const arr = Buffer.from(await res.arrayBuffer());
+        if (arr.length < 32 || arr.length > 1_500_000) {
+          throw new Error(`logo payload size ${arr.length}`);
+        }
+        recordSuccess(module, { latencyMs: Date.now() - t0, items: 1, cacheHit: false });
+        return { buf: arr, contentType };
+      } catch (err) {
+        const rateLimited = err instanceof HttpError && err.status === 429;
+        recordFailure(module, err, { latencyMs: Date.now() - t0, rateLimited });
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
 }
 
 export function num(value: unknown): number | null {

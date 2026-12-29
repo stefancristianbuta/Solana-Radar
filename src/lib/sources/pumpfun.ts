@@ -24,7 +24,7 @@ export interface PumpCoin {
 
 export async function fetchCurrentlyLive(): Promise<PumpCoin[]> {
   try {
-    return await cached("pumpfun", "pump:live", 25_000, async () => {
+    return await cached("pumpfun", "pump:live", 45_000, async () => {
       const data = await fetchJson<PumpCoin[]>(
         "pumpfun",
         "https://frontend-api-v3.pump.fun/coins/currently-live?limit=40&offset=0&includeNsfw=false",

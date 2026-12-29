@@ -49,26 +49,25 @@ interface JupStats {
   numTraders?: number;
 }
 
-let lastCall = 0;
-
 async function jupGet<T>(path: string, ttlMs: number, items?: (v: T) => number): Promise<T> {
-  return cached("jupiter", `jup:${path}`, ttlMs, async () => {
-    const wait = 2_100 - (Date.now() - lastCall);
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    lastCall = Date.now();
-    return fetchJson<T>("jupiter", `${BASE}${path}`, { items, timeoutMs: 12_000 });
-  });
+  return cached(
+    "jupiter",
+    `jup:${path}`,
+    ttlMs,
+    async () => fetchJson<T>("jupiter", `${BASE}${path}`, { items, timeoutMs: 12_000, priority: 8 }),
+    ttlMs * 6,
+  );
 }
 
 export async function fetchRecent(): Promise<JupToken[]> {
-  const data = await jupGet<JupToken[]>("/recent", 25_000, (v) => (Array.isArray(v) ? v.length : 0));
+  const data = await jupGet<JupToken[]>("/recent", 45_000, (v) => (Array.isArray(v) ? v.length : 0));
   return Array.isArray(data) ? data : [];
 }
 
 export async function fetchTopTraded(interval: "5m" | "1h" = "1h"): Promise<JupToken[]> {
   const data = await jupGet<JupToken[]>(
     `/toptraded/${interval}`,
-    30_000,
+    60_000,
     (v) => (Array.isArray(v) ? v.length : 0),
   );
   return Array.isArray(data) ? data : [];
@@ -80,7 +79,7 @@ export async function fetchTokens(mints: string[]): Promise<JupToken[]> {
   for (const group of chunk(unique, 50)) {
     const data = await jupGet<JupToken[]>(
       `/search?query=${group.join(",")}`,
-      30_000,
+      60_000,
       (v) => (Array.isArray(v) ? v.length : 0),
     );
     if (Array.isArray(data)) out.push(...data);

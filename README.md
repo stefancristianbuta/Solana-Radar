@@ -10,6 +10,7 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Per-token signals: age, market cap/FDV, liquidity, volume 5m/1h/6h/24h, volume acceleration, buys vs sells, price change, tx count, paid boosts
 - Trader-vs-bot **heuristics** (clearly labeled): tx vs volume, buy/sell symmetry, unique traders when available
 - Safety: mint/freeze authority, top-10 concentration, LP lock/burn, creator flags
+- Dead/inactive quality gate before scoring (min MC/liquidity, recent trades, collapse/rug/stalled-curve checks) with hysteresis
 - Radar Score 0–100 with tags, sorted feed, filters (market cap, age, min liquidity, hide unsafe)
 - Token detail: stats, DexScreener chart, socials, copy CA, links to DexScreener, [fomo](https://fomo.family), Solscan
 - Logos for every coin, proxied and cached
@@ -38,7 +39,7 @@ All sources below are free and keyless unless noted. Each fetcher is a telemetry
 When several sources have the same field, the first available value wins:
 
 1. **Market tape:** DexScreener → GeckoTerminal → Jupiter
-2. **Logo:** GeckoTerminal `image_url` → DexScreener `info.imageUrl` → Jupiter `icon` → pump.fun `image_uri` → Carbium/Metaplex → generated placeholder
+2. **Logo:** DexScreener `info.imageUrl` → Jupiter `icon` → pump.fun `image_uri` → Carbium/Metaplex → RugCheck → GeckoTerminal `image_url` → generated placeholder
 3. **Description / socials:** DexScreener profile → GeckoTerminal info → Jupiter → pump.fun → Carbium/Metaplex
 4. **Holders / top-10:** RugCheck → GeckoTerminal info → Jupiter audit → Helius (if keyed) → Birdeye holder count
 5. **Mint/freeze:** RugCheck → GeckoTerminal → Jupiter audit → Carbium → Helius
@@ -46,23 +47,37 @@ When several sources have the same field, the first available value wins:
 7. **Launch platform:** Jupiter `launchpad` → RugCheck → DEX id
 8. **ATH / bonding:** pump.fun ATH and graduation; GeckoTerminal `launchpad_details.graduation_percentage` when present
 
-Logos are served from `/api/logo/{mint}` so iPhone Safari hits this origin, not a dozen CDNs. Successful images are cached ~30 minutes; missing logos get a generated SVG placeholder.
+Logos are served from `/api/logo/{mint}` so iPhone Safari hits this origin, not a dozen CDNs. Successful images are fetched once, kept in a bounded memory LRU, and sent with long HTTP cache headers. Missing logos get a generated SVG placeholder. The client lazy-loads logos.
 
 ### Limits
 
-- GeckoTerminal public API is about **10 requests/minute**. The feed rotates endpoints and caches ~30s.
+- GeckoTerminal public API is about **10 requests/minute**. A central token-bucket queue stays under ~8/min, rotates endpoints, and caches 60s+ with stale-while-revalidate.
 - Jupiter keyless limit is about **0.5 req/s**. Lookups are batched (up to 50–100 mints).
 - DexScreener: 60/min for profile/boost lists, 300/min for token/pair lookups.
 - RugCheck free tier is cached reports, a few requests per second. The feed scores first, then hydrates safety for the top names.
 - pump.fun and Carbium are unofficial/best-effort. Failures degrade; they do not take the feed down.
 - Heuristics are **not** wallet forensics. Treat “bot-like” / “wash-like” as tape patterns only.
 
+## Quality gate
+
+Before scoring, each candidate must pass a dead/inactive gate (override with env vars):
+
+- Market cap/FDV ≥ `$12,000` (`QUALITY_MIN_MC`)
+- Liquidity ≥ `$5,000` (`QUALITY_MIN_LIQ`)
+- Recent activity: at least 2 trades and `$200` volume in 5m, or 10 trades in 1h with some 5m volume; 1h volume ≥ `$1,500` or 5m volume ≥ `$200`
+- Not collapsed: 1h or 6h price change ≤ `-80%`, or market cap ≤ 20% of pump.fun ATH without a 1h recovery
+- 1h volume not vanished after a busy day
+- Not a rug: rugged flag, or liquidity down ≥ 70% and now below the min liquidity floor
+- Stale pump.fun curve: older than 20 minutes, not graduated, no 5m buys, fewer than 3 buys in 1h
+
+Coins already in the feed use slightly looser stay thresholds and are removed only after 2 consecutive failed refreshes. The Status screen shows how many tokens each filter dropped. The UI market-cap filter can still raise the floor further.
+
 ## Telemetry
 
 Every module records last success/failure, error count, last error, latency, rate-limit hits, cache hit rate, and items processed.
 
 - Structured JSON logs on stdout (`module`, `event`, `latencyMs`, …) for Northflank’s log viewer
-- `GET /api/health` — overall + per-module status. Returns **200** when the process is up (`ok` or `degraded`) and **503** only if core sources are down and the feed is empty. Point the Northflank health check here.
+- `GET /api/health` — overall + per-module status. Overall stays **ok** under normal load, including recovered 429s. It degrades only when the feed is stale/empty or core sources are truly down. Returns **200** when the process is up and **503** only if core sources are down and the feed is empty. Point the Northflank health check here.
 - `GET /api/metrics` — Prometheus text format
 - In-app **Status** tab — green / yellow / red per module
 - Feed shows a subtle banner when a data source is degraded
@@ -91,7 +106,7 @@ docker build -t solana-radar .
 docker run --rm -p 3000:3000 -e PORT=3000 solana-radar
 ```
 
-The container listens on `$PORT` (default 3000).
+The container listens on `$PORT` (default 3000). The service is sized for a small instance (about 256 MB RAM): JSON and logo caches are LRU-bounded.
 
 ## Deploy on Northflank
 

@@ -64,3 +64,11 @@ a { color: inherit; text-decoration: none; }
 }
 
 .rise { animation: rise 0.35s ease both; }
+
+.score-badge {
+  transition: background-color 0.35s ease, color 0.35s ease, box-shadow 0.35s ease, transform 0.35s ease;
+}
+
+.token-card {
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}

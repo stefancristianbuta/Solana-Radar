@@ -35,10 +35,17 @@ export default function StatusPage() {
       if (alive) setHealth(data);
     };
     void load();
-    const id = setInterval(load, 5_000);
+    const id = setInterval(() => {
+      if (!document.hidden) void load();
+    }, 8_000);
+    const onVis = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       alive = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -60,6 +67,23 @@ export default function StatusPage() {
             Uptime {Math.round(health.uptimeSec / 60)}m · {health.tokenCount} tokens · feed{" "}
             {health.feedUpdatedAt ? new Date(health.feedUpdatedAt).toLocaleTimeString() : "pending"}
           </p>
+        </section>
+      )}
+
+      {health?.quality && (
+        <section className="glass mt-3 rounded-3xl p-4">
+          <h2 className="text-sm font-semibold text-white/70">Quality gate</h2>
+          <p className="mt-1 text-xs text-white/45">
+            Considered {health.quality.considered} · kept {health.quality.kept} · dropped {health.quality.dropped}
+            {health.quality.heldByHysteresis ? ` · held ${health.quality.heldByHysteresis}` : ""}
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2 text-[11px] text-white/60">
+            {Object.entries(health.quality.byReason).map(([reason, count]) => (
+              <span key={reason}>
+                {reason.replaceAll("_", " ")} {count}
+              </span>
+            ))}
+          </div>
         </section>
       )}
 

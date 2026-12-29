@@ -40,7 +40,7 @@ export interface DsProfile {
 }
 
 export async function fetchLatestBoosts(): Promise<DsProfile[]> {
-  return cached("dexscreener", "ds:boosts", 30_000, async () => {
+  return cached("dexscreener", "ds:boosts", 45_000, async () => {
     const data = await fetchJson<DsProfile[]>("dexscreener", `${BASE}/token-boosts/latest/v1`, {
       items: (v) => v.length,
     });
@@ -49,7 +49,7 @@ export async function fetchLatestBoosts(): Promise<DsProfile[]> {
 }
 
 export async function fetchTopBoosts(): Promise<DsProfile[]> {
-  return cached("dexscreener", "ds:boosts-top", 45_000, async () => {
+  return cached("dexscreener", "ds:boosts-top", 60_000, async () => {
     const data = await fetchJson<DsProfile[]>("dexscreener", `${BASE}/token-boosts/top/v1`, {
       items: (v) => v.length,
     });
@@ -58,7 +58,7 @@ export async function fetchTopBoosts(): Promise<DsProfile[]> {
 }
 
 export async function fetchLatestProfiles(): Promise<DsProfile[]> {
-  return cached("dexscreener", "ds:profiles", 30_000, async () => {
+  return cached("dexscreener", "ds:profiles", 45_000, async () => {
     const data = await fetchJson<DsProfile[]>("dexscreener", `${BASE}/token-profiles/latest/v1`, {
       items: (v) => v.length,
     });
@@ -71,7 +71,7 @@ export async function fetchTokens(mints: string[]): Promise<DsPair[]> {
   const pairs: DsPair[] = [];
   for (const group of chunk(unique, 30)) {
     const key = `ds:tokens:${group.slice().sort().join(",")}`;
-    const batch = await cached("dexscreener", key, 20_000, async () => {
+    const batch = await cached("dexscreener", key, 30_000, async () => {
       const data = await fetchJson<DsPair[]>(
         "dexscreener",
         `${BASE}/tokens/v1/solana/${group.join(",")}`,
@@ -85,7 +85,7 @@ export async function fetchTokens(mints: string[]): Promise<DsPair[]> {
 }
 
 export async function fetchTokenPairs(mint: string): Promise<DsPair[]> {
-  return cached("dexscreener", `ds:pairs:${mint}`, 25_000, async () => {
+  return cached("dexscreener", `ds:pairs:${mint}`, 45_000, async () => {
     const data = await fetchJson<DsPair[]>("dexscreener", `${BASE}/token-pairs/v1/solana/${mint}`, {
       items: (v) => (Array.isArray(v) ? v.length : 0),
     });

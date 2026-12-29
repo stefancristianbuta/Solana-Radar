@@ -151,6 +151,17 @@ export function scoreToken(partial: Omit<RadarToken, "score" | "tags" | "heurist
   } else if (accel != null && accel >= 1.2) score += 3;
   else if (accel != null && accel < 0.4) score -= 4;
 
+  const m5Vol = partial.windows.m5.volumeUsd ?? 0;
+  const h1Vol = partial.windows.h1.volumeUsd ?? 0;
+  const fading =
+    (accel != null && accel < 0.55) ||
+    (h1Vol > 0 && m5Vol < h1Vol * 0.04) ||
+    ((partial.windows.h1.priceChangePct ?? 0) < -15 && (partial.windows.h6.priceChangePct ?? 0) > 25);
+  if (fading) {
+    score -= 8;
+    tags.push({ id: "fading", label: "Momentum fading", tone: "warn" });
+  }
+
   const ratio = partial.buySellRatioH1;
   if (ratio != null && ratio >= 0.6) {
     score += 6;
