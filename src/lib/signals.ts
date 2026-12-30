@@ -1,8 +1,11 @@
 import { cached } from "./cache";
-import { getDb, kvGet, kvSet } from "./db";
-import { alertedCoinMoves, coinsThatDid, isEarlyCoin, newAlertsSince } from "./history";
+import { getDb } from "./db";
+import { kvGet, kvSet } from "./db";
+import { alertedCoinMoves, alertsSince, coinsThatDid, isEarlyCoin } from "./history";
+import { telegramEligible } from "./rug";
 import { fetchJson } from "./http";
 import { fetchReport } from "./sources/rugcheck";
+import { refreshScoreAndRisk } from "./rescore";
 import { deliverTelegram, formatExitAlert, formatNewCoinAlert, type TelegramAlert } from "./telegram";
 import { recordFailure, recordSuccess } from "./telemetry/registry";
 import type { RadarTag, RadarToken } from "./types";
@@ -43,6 +46,7 @@ export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> 
       let penalty = 0;
 
       const report = await fetchReport(token.address);
+      if (report) refreshScoreAndRisk(token);
       const jupDevMints = token.safety.creatorFlags.find((f) => f.includes("minted"));
       if (jupDevMints) {
         badges.push({ id: "dev-history", label: "Serial launcher", tone: "warn" });
@@ -202,44 +206,87 @@ export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Pro
   }
 }
 
+const bootState = globalThis as typeof globalThis & { __radarBootAt?: number };
+
+function bootAt(): number {
+  if (!bootState.__radarBootAt) bootState.__radarBootAt = Date.now();
+  return bootState.__radarBootAt;
+}
+
+bootAt();
+
+function inStartupGrace(): boolean {
+  const graceMs = Math.max(0, Number(process.env.TELEGRAM_STARTUP_GRACE_MS || 120_000));
+  return Date.now() - bootAt() < graceMs;
+}
+
+async function exitWatch(mint: string): Promise<{ faded: boolean } | null> {
+  const raw = await kvGet(`exitwatch:${mint}`);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as { faded: boolean };
+  } catch {
+    return null;
+  }
+}
+
+async function setExitWatch(mint: string, faded: boolean): Promise<void> {
+  await kvSet(`exitwatch:${mint}`, JSON.stringify({ faded, seenAt: new Date().toISOString() }));
+}
+
 export async function alertFeed(tokens: RadarToken[]): Promise<void> {
-  const minScore = Number(process.env.TELEGRAM_MIN_SCORE || 70);
   const maxPerHour = Math.max(1, Number(process.env.TELEGRAM_MAX_PER_HOUR || 6));
   const maxAgeMs = Math.max(1, Number(process.env.TELEGRAM_MAX_AGE_H || 6)) * 3_600_000;
+  const exitWindowMs = Math.max(1, Number(process.env.TELEGRAM_EXIT_WINDOW_H || 6)) * 3_600_000;
   const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
   let sentLastHour = 0;
   try {
-    sentLastHour = await newAlertsSince(hourAgo);
+    sentLastHour = await alertsSince(hourAgo);
   } catch {
     sentLastHour = 0;
   }
   let budget = Math.max(0, maxPerHour - sentLastHour);
+  const grace = inStartupGrace();
 
-  const candidates = tokens
-    .filter((token) => token.rugRisk === "low")
-    .filter((token) => token.score >= minScore)
-    .filter((token) => isEarlyCoin(token))
-    .filter((token) => token.ageMs == null || token.ageMs <= maxAgeMs)
-    .sort((a, b) => b.score - a.score || (a.ageMs ?? 0) - (b.ageMs ?? 0));
+  if (!grace) {
+    const candidates = tokens
+      .filter((token) => telegramEligible(token))
+      .filter((token) => isEarlyCoin(token))
+      .filter((token) => token.ageMs == null || token.ageMs <= maxAgeMs)
+      .sort((a, b) => b.score - a.score || (a.ageMs ?? 0) - (b.ageMs ?? 0));
 
-  for (const token of candidates) {
-    if (budget <= 0) break;
-    const sent = await sendTelegram(formatNewCoinAlert(token), `new:${token.address}`);
-    if (sent) budget -= 1;
+    for (const token of candidates) {
+      if (budget <= 0) break;
+      const sent = await sendTelegram(formatNewCoinAlert(token), `new:${token.address}`);
+      if (sent) budget -= 1;
+    }
   }
 
   try {
     const live = new Map(tokens.map((token) => [token.address, token]));
-    const rows = await alertedCoinMoves();
+    const since = new Date(Date.now() - exitWindowMs).toISOString();
+    const rows = await alertedCoinMoves(since);
     for (const coin of rows) {
       if (!coin.mcapAtDetection || !coin.peakMcap || coin.mcapAtDetection <= 0) continue;
       const peakMultiple = coin.peakMcap / coin.mcapAtDetection;
-      if (peakMultiple < 1.8) continue;
       const current = live.get(coin.mint)?.marketCap ?? live.get(coin.mint)?.fdv ?? coin.currentMcap;
       if (current == null || coin.peakMcap <= 0) continue;
       const dropFromPeakPct = (1 - current / coin.peakMcap) * 100;
-      if (dropFromPeakPct < 40) continue;
-      await sendTelegram(
+      const faded = peakMultiple >= 1.8 && dropFromPeakPct >= 40;
+      const prev = await exitWatch(coin.mint);
+      if (grace || !prev) {
+        await setExitWatch(coin.mint, faded);
+        continue;
+      }
+      if (!faded) {
+        if (prev.faded) await setExitWatch(coin.mint, false);
+        continue;
+      }
+      if (prev.faded || budget <= 0) {
+        await setExitWatch(coin.mint, true);
+        continue;
+      }
+      const sent = await sendTelegram(
         formatExitAlert({
           symbol: coin.symbol,
           mint: coin.mint,
@@ -249,6 +296,8 @@ export async function alertFeed(tokens: RadarToken[]): Promise<void> {
         }),
         `exit:${coin.mint}`,
       );
+      await setExitWatch(coin.mint, true);
+      if (sent) budget -= 1;
     }
   } catch {
     // history optional during first boot

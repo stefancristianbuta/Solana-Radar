@@ -19,7 +19,7 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 
 - Persistent coin history and a Track record page, plus `/api/track-record` JSON with `limit`, `offset`, `since`, and `format=csv`
 - Detection snapshots store score inputs, flags, and rug risk for later backtests (`node scripts/backtest.mjs coins.csv`)
-- Optional Telegram alerts with one-tap contract copy, a low-rug and high-score gate, a default cap of 6 new alerts per hour, and a peaked-and-fading exit alert
+- Optional Telegram alerts with one-tap contract copy, rug reasons in the message, a low-rug or soft-medium gate, a default cap of 6 alerts per hour across every alert type, a startup grace period, and a peaked-and-fading exit alert
 - Manipulation badges, smart-money flags, Helius live pump.fun detection
 - Watchlist, optional iPhone Web Push, saved filters, quick-buy links, optional X mention counts
 
@@ -38,9 +38,13 @@ Every feature below is optional. With no extra env vars the radar still runs, st
 | `BIRDEYE_API_KEY` | Extra market/holder fill |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token |
 | `TELEGRAM_CHAT_ID` | Chat or channel id |
-| `TELEGRAM_MIN_SCORE` | Minimum organic score for a new-coin alert. Default 70 |
-| `TELEGRAM_MAX_PER_HOUR` | Hard cap on new-coin Telegram alerts. Default 6 |
+| `TELEGRAM_MIN_SCORE` | Minimum organic score for a low-rug alert. Default 70 |
+| `TELEGRAM_MED_MIN_SCORE` | Minimum organic score for a soft medium-rug alert. Default 75 |
+| `TELEGRAM_ALLOW_SOFT_MED` | Allow medium-rug alerts when every reason is soft. Default on |
+| `TELEGRAM_MAX_PER_HOUR` | Hard cap on all Telegram alerts, new and exit. Default 6 |
 | `TELEGRAM_MAX_AGE_H` | Do not send new-coin alerts for coins older than this. Default 6 |
+| `TELEGRAM_EXIT_WINDOW_H` | Exit alerts only for coins alerted within this window. Default 6 |
+| `TELEGRAM_STARTUP_GRACE_MS` | Suppress Telegram alerts after process start. Default 120000 |
 | `EARLY_MAX_MCAP` | Exclude coins above this market cap. Default 2000000 |
 | `EARLY_MAX_AGE_MS` | Exclude coins older than this. Default 604800000 (7 days) |
 | `RUG_HIGH_MIN_LIQ` `RUG_MED_LIQ` `RUG_HIGH_TOP10` `RUG_MED_TOP10` `RUG_HIGH_RISK_SCORE` | Rug-risk thresholds |
