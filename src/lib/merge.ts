@@ -61,6 +61,16 @@ function jupWindow(jup: JupToken | null | undefined, key: "stats5m" | "stats1h" 
   };
 }
 
+function trustedPairPrice(pair: DsPair | null): number | null {
+  if (!pair || pairLiquidityUsd(pair) < 500) return null;
+  return num(pair.priceUsd);
+}
+
+function trustedPairMcap(pair: DsPair | null): number | null {
+  if (!pair || pairLiquidityUsd(pair) < 500) return null;
+  return pair.marketCap ?? null;
+}
+
 function pickBestPair(mint: string, pairs: DsPair[]): DsPair | null {
   const relevant = pairs.filter(
     (p) => p.baseToken?.address === mint && isTargetDex(p.dexId) && !isQuoteMint(p.baseToken.address),
@@ -68,6 +78,10 @@ function pickBestPair(mint: string, pairs: DsPair[]): DsPair | null {
   const pool = relevant.length ? relevant : pairs.filter((p) => p.baseToken?.address === mint);
   if (!pool.length) return null;
   return pool.slice().sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
+}
+
+export function pairLiquidityUsd(pair: DsPair | null | undefined): number {
+  return pair?.liquidity?.usd ?? 0;
 }
 
 function socialsFrom(...groups: SocialLink[][]): SocialLink[] {
@@ -300,11 +314,11 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     imageUrl: logo.url,
     logoUrl: proxiedLogoUrl(mint),
     logoSource: logo.source,
-    priceUsd: num(pair?.priceUsd) ?? gt?.priceUsd ?? input.jup?.usdPrice ?? null,
+    priceUsd: trustedPairPrice(pair) ?? input.jup?.usdPrice ?? gt?.priceUsd ?? num(pair?.priceUsd) ?? null,
     ageMs: created ? Date.now() - created : null,
     pairCreatedAt: created,
-    marketCap: pair?.marketCap ?? gt?.marketCap ?? input.jup?.mcap ?? input.pump?.usd_market_cap ?? null,
-    fdv: pair?.fdv ?? gt?.fdv ?? input.jup?.fdv ?? null,
+    marketCap: trustedPairMcap(pair) ?? input.jup?.mcap ?? input.pump?.usd_market_cap ?? gt?.marketCap ?? pair?.marketCap ?? null,
+    fdv: (pairLiquidityUsd(pair) >= 500 ? pair?.fdv : null) ?? input.jup?.fdv ?? gt?.fdv ?? pair?.fdv ?? null,
     liquidityUsd: pair?.liquidity?.usd ?? gt?.liquidityUsd ?? input.jup?.liquidity ?? null,
     athMarketCap: input.pump?.ath_market_cap ?? null,
     windows,
@@ -327,6 +341,7 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     bondingCurveProgress: bonding ?? null,
     graduated: graduated ?? null,
     organicScore: input.jup?.organicScore ?? null,
+    jupMcap: input.jup?.mcap ?? null,
     gtScore: input.gtInfo?.gt_score ?? null,
     pools,
     safety,

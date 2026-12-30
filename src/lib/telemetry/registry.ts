@@ -32,6 +32,7 @@ export const MODULES: ModuleId[] = [
   "api.track",
   "api.push",
   "api.watch",
+  "api.scan",
 ];
 
 interface ModuleState {
@@ -177,7 +178,7 @@ export function recordFailure(
   });
 }
 
-const ON_DEMAND = new Set<ModuleId>(["logos", "carbium", "db", "api.logo", "api.token", "api.track", "api.push"]);
+const ON_DEMAND = new Set<ModuleId>(["logos", "carbium", "db", "telegram", "api.logo", "api.token", "api.track", "api.push", "api.scan"]);
 
 function deriveStatus(s: ModuleState): ModuleStatus {
   if (!s.enabled) return "disabled";

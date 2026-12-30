@@ -25,6 +25,7 @@ export function envFlags(): EnvFlag[] {
     { name: "TELEGRAM_MAX_AGE_H", configured: set("TELEGRAM_MAX_AGE_H"), feature: "Max coin age for alerts (default 6h)" },
     { name: "TELEGRAM_EXIT_WINDOW_H", configured: set("TELEGRAM_EXIT_WINDOW_H"), feature: "Exit alerts only for coins alerted within this window (default 6h)" },
     { name: "TELEGRAM_STARTUP_GRACE_MS", configured: set("TELEGRAM_STARTUP_GRACE_MS"), feature: "No Telegram alerts during this startup window (default 120000)" },
+    { name: "TELEGRAM_SCAN_ENABLED", configured: set("TELEGRAM_SCAN_ENABLED"), feature: "Telegram CA scan replies (default on)" },
     { name: "EARLY_MAX_MCAP", configured: set("EARLY_MAX_MCAP"), feature: "Exclude coins above this mcap (default 2000000)" },
     { name: "EARLY_MAX_AGE_MS", configured: set("EARLY_MAX_AGE_MS"), feature: "Exclude coins older than this (default 7 days)" },
     { name: "PUBLIC_APP_URL", configured: set("PUBLIC_APP_URL"), feature: "Radar detail button in Telegram alerts" },

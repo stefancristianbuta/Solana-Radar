@@ -17,7 +17,10 @@ export interface CarbiumToken {
 export async function fetchCarbium(mint: string): Promise<CarbiumToken | null> {
   try {
     return await cached("carbium", `carb:${mint}`, 6 * 60 * 60_000, async () =>
-      fetchJson<CarbiumToken>("carbium", `https://tokens.carbium.io/tokens/${mint}`, { timeoutMs: 6_000 }),
+      fetchJson<CarbiumToken>("carbium", `https://tokens.carbium.io/tokens/${mint}`, {
+        timeoutMs: 2_500,
+        quietAbort: true,
+      }),
     );
   } catch {
     return null;

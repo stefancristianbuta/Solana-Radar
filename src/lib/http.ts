@@ -53,6 +53,7 @@ export async function fetchJson<T>(
     body?: string;
     items?: (value: T) => number;
     priority?: number;
+    quietAbort?: boolean;
   } = {},
 ): Promise<T> {
   return schedule(module, { key: `${opts.method ?? "GET"}:${url}`, priority: opts.priority ?? 5 }, () =>
@@ -88,7 +89,10 @@ export async function fetchJson<T>(
         const rateLimited =
           (err instanceof HttpError && err.status === 429) ||
           (err instanceof Error && /429|rate.?limit/i.test(err.message));
-        recordFailure(module, err, { latencyMs: Date.now() - t0, rateLimited });
+        const aborted = err instanceof Error && (err.name === "AbortError" || /aborted/i.test(err.message));
+        if (!(opts.quietAbort && aborted)) {
+          recordFailure(module, err, { latencyMs: Date.now() - t0, rateLimited });
+        }
         throw err;
       } finally {
         clearTimeout(timer);

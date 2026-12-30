@@ -38,6 +38,37 @@ export interface TrackRecordPayload {
   coins: TrackedCoin[];
 }
 
+export function saneMarketCap(token: { marketCap?: number | null; fdv?: number | null; priceUsd?: number | null; liquidityUsd?: number | null }): number | null {
+  const mcap = token.marketCap ?? null;
+  const fdv = token.fdv ?? null;
+  const price = token.priceUsd ?? null;
+  const liq = token.liquidityUsd ?? 0;
+  const candidate = mcap ?? fdv;
+  if (candidate == null) return null;
+  if (price != null && price > 0) {
+    const implied = candidate / price;
+    const looksLikeSupplyTimesPrice = implied > 5e8 && implied < 2e9;
+    if (looksLikeSupplyTimesPrice && liq < 500 && candidate > 1_000_000) return null;
+  }
+  if (liq < 500 && candidate > 1_000_000) return null;
+  return candidate;
+}
+
+export function acceptMcapUpdate(
+  prevMcap: number | null,
+  nextMcap: number | null,
+  token: { liquidityUsd?: number | null; jupMcap?: number | null },
+): boolean {
+  if (nextMcap == null) return false;
+  if (prevMcap == null || prevMcap <= 0) return true;
+  const jump = nextMcap / prevMcap;
+  if (jump <= 50 && jump >= 1 / 50) return true;
+  const confirmed =
+    token.jupMcap != null && token.jupMcap > 0 && Math.abs(token.jupMcap - nextMcap) / nextMcap <= 0.25;
+  const liquid = (token.liquidityUsd ?? 0) >= 5_000;
+  return confirmed || liquid;
+}
+
 function num(v: unknown): number | null {
   if (v == null) return null;
   const n = Number(v);
@@ -104,15 +135,17 @@ export async function recordFeed(tokens: RadarToken[]): Promise<void> {
           peak_mcap: number | null;
           peak_price: number | null;
           peak_at: string | null;
+          current_mcap: number | null;
+          mcap_at_detection: number | null;
         }>(
-          `SELECT mint, peak_mcap, peak_price, peak_at FROM coins WHERE mint IN (${tokens.map((_, i) => `$${i + 1}`).join(",")})`,
+          `SELECT mint, peak_mcap, peak_price, peak_at, current_mcap, mcap_at_detection FROM coins WHERE mint IN (${tokens.map((_, i) => `$${i + 1}`).join(",")})`,
           tokens.map((token) => token.address),
         )
       : [];
     const existingByMint = new Map(existingRows.map((row) => [row.mint, row]));
     for (const token of tokens) {
       try {
-        const mcap = token.marketCap ?? token.fdv;
+        const mcap = saneMarketCap(token);
         const existing = existingByMint.has(token.address) ? [existingByMint.get(token.address)!] : [];
         if (!existing.length) {
           if (!isEarlyCoin(token)) continue;
@@ -147,6 +180,11 @@ export async function recordFeed(tokens: RadarToken[]): Promise<void> {
             ],
           );
         } else {
+          const prevMcap = num(existing[0].current_mcap) ?? num(existing[0].mcap_at_detection);
+          if (!acceptMcapUpdate(prevMcap, mcap, token)) {
+            saved += 1;
+            continue;
+          }
           const prevPeak = num(existing[0].peak_mcap) ?? 0;
           const peaked = mcap != null && mcap > prevPeak;
           const peakMcap = peaked ? mcap : num(existing[0].peak_mcap);
