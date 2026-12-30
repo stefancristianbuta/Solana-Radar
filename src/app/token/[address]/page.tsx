@@ -18,6 +18,12 @@ export default function TokenPage() {
 
   useEffect(() => {
     let alive = true;
+    try {
+      const stored = sessionStorage.getItem(`radar.scan.${address}`);
+      if (stored) setData(JSON.parse(stored) as TokenDetailPayload);
+    } catch {
+      /* ignore bad scan cache */
+    }
     const load = async (quick: boolean) => {
       try {
         const res = await fetch(`/api/token/${address}${quick ? "?quick=1" : ""}`, { cache: "no-store" });
@@ -35,6 +41,17 @@ export default function TokenPage() {
       }
     };
     void load(true).then(() => load(false));
+    const pending = new URLSearchParams(window.location.search).get("pending");
+    if (pending) {
+      window.setTimeout(() => {
+        void fetch(`/api/scan?ca=${encodeURIComponent(address)}`, { cache: "no-store" })
+          .then((res) => res.json())
+          .then((json: TokenDetailPayload) => {
+            if (alive && json.token) setData(json);
+          })
+          .catch(() => undefined);
+      }, 1500);
+    }
     const id = setInterval(() => {
       if (!document.hidden) void load(false);
     }, 20_000);
@@ -80,6 +97,9 @@ export default function TokenPage() {
                 {data?.wouldAlert ? "Would alert" : "No alert"}
               </span>
             </div>
+            {data?.pending?.length ? (
+              <p className="mt-2 text-xs text-amber-200/80">Still loading {data.pending.join(", ")}. Scores may update.</p>
+            ) : null}
             <p className="mt-2 text-xs text-white/55">
               {data?.early ? "Early" : "Late"}
               {data?.filterReasons?.length ? ` · feed would filter: ${data.filterReasons.join(", ").replaceAll("_", " ")}` : " · would pass the feed gate"}

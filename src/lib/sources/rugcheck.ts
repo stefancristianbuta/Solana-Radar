@@ -32,14 +32,14 @@ export interface RugReport {
   deployPlatform?: string | null;
 }
 
-async function rcGet<T>(path: string, ttlMs: number, priority = 5): Promise<T> {
+async function rcGet<T>(path: string, ttlMs: number, priority = 5, timeoutMs = 20_000): Promise<T> {
   return cached(
     "rugcheck",
     `rc:${path}`,
     ttlMs,
     async () =>
       fetchJson<T>("rugcheck", `${BASE}${path}`, {
-        timeoutMs: 20_000,
+        timeoutMs,
         priority,
         items: (value) => (Array.isArray(value) ? value.length : value ? 1 : 0),
       }),
@@ -56,9 +56,9 @@ export async function fetchSummary(mint: string): Promise<RugSummary | null> {
   }
 }
 
-export async function fetchReport(mint: string): Promise<RugReport | null> {
+export async function fetchReport(mint: string, opts: { priority?: number; timeoutMs?: number } = {}): Promise<RugReport | null> {
   try {
-    const report = await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, 1);
+    const report = await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, opts.priority ?? 1, opts.timeoutMs ?? 20_000);
     const { rememberFullReport } = await import("../safetyCache");
     rememberFullReport(mint, report);
     return report;

@@ -25,6 +25,7 @@ export type ModuleId =
   | "db"
   | "history"
   | "telegram"
+  | "telegram.poll"
   | "manipulation"
   | "smartmoney"
   | "helius.stream"
@@ -195,6 +196,7 @@ export interface TokenDetailPayload {
   filterReasons?: string[];
   wouldAlert?: boolean;
   early?: boolean;
+  pending?: string[];
 }
 
 export interface ModuleHealth {

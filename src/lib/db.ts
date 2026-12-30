@@ -75,6 +75,27 @@ const MIGRATIONS = [
      AND mcap_at_detection < 2000000
      AND current_mcap > mcap_at_detection * 50
      AND current_mcap > 10000000`,
+  `UPDATE coins
+     SET peak_mcap = CASE
+       WHEN current_mcap IS NOT NULL AND mcap_at_detection > 0 AND current_mcap <= mcap_at_detection * 50 THEN
+         CASE WHEN current_mcap > mcap_at_detection THEN current_mcap ELSE mcap_at_detection END
+       ELSE mcap_at_detection
+     END,
+     peak_price = CASE
+       WHEN current_mcap IS NOT NULL AND mcap_at_detection > 0 AND current_mcap <= mcap_at_detection * 50 THEN current_price
+       ELSE price_at_detection
+     END,
+     current_mcap = CASE
+       WHEN current_mcap IS NOT NULL AND mcap_at_detection > 0 AND current_mcap > mcap_at_detection * 50 THEN mcap_at_detection
+       ELSE current_mcap
+     END,
+     current_price = CASE
+       WHEN current_mcap IS NOT NULL AND mcap_at_detection > 0 AND current_mcap > mcap_at_detection * 50 THEN price_at_detection
+       ELSE current_price
+     END
+   WHERE mcap_at_detection > 0
+     AND peak_mcap > mcap_at_detection * 50
+     AND (current_liq IS NULL OR current_liq < 1000)`,
 ];
 
 const g = globalThis as typeof globalThis & {

@@ -14,6 +14,7 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Organic Score 0–100 with a visible breakdown, plus a separate Rug Risk of low / med / high
 - Early focus: coins above $2M market cap or older than 7 days stay out of the feed, alerts, and new track-record rows
 - Token detail: stats, DexScreener chart, socials, copy CA, links to DexScreener, [fomo](https://fomo.family), Solscan
+- Manual scan (`/api/scan?ca=`) accepts a mint or a DexScreener, GeckoTerminal, Birdeye, pump.fun, or Solscan link. Pair and pool addresses resolve to the base token mint. Repeat scans hit a 60s cache.
 - Logos for every coin, proxied and cached
 - Per-module telemetry, `/api/health`, `/api/metrics`, in-app Status page
 
