@@ -69,6 +69,40 @@ export default function TokenPage() {
       {token && (
         <>
           <section className="glass mt-3 rounded-3xl p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs uppercase tracking-wide text-white/40">Verdict</p>
+                <p className="mt-1 text-lg font-semibold">
+                  Score {token.score} · Rug {token.rugRisk}
+                </p>
+              </div>
+              <span className={data?.wouldAlert ? "rounded-full bg-mint/15 px-2 py-1 text-[11px] font-semibold text-mint" : "rounded-full bg-white/10 px-2 py-1 text-[11px] text-white/60"}>
+                {data?.wouldAlert ? "Would alert" : "No alert"}
+              </span>
+            </div>
+            <p className="mt-2 text-xs text-white/55">
+              {data?.early ? "Early" : "Late"}
+              {data?.filterReasons?.length ? ` · feed would filter: ${data.filterReasons.join(", ").replaceAll("_", " ")}` : " · would pass the feed gate"}
+            </p>
+            {(token.tags.length > 0 || token.rugReasons.length > 0) && (
+              <p className="mt-2 text-xs text-white/70">
+                {[...token.tags.filter((t) => t.tone === "good").map((t) => t.label), ...token.rugReasons].slice(0, 5).join(" · ")}
+              </p>
+            )}
+            <button
+              onClick={() => {
+                const key = "radar.watch.v1";
+                const stars: string[] = JSON.parse(localStorage.getItem(key) || "[]");
+                const next = stars.includes(token.address) ? stars : [...stars, token.address];
+                localStorage.setItem(key, JSON.stringify(next));
+              }}
+              className="mt-3 rounded-full bg-amber/15 px-3 py-1.5 text-xs font-semibold text-amber"
+            >
+              Add to watchlist
+            </button>
+          </section>
+
+          <section className="glass mt-3 rounded-3xl p-4">
             <div className="flex items-center gap-3">
               <TokenLogo mint={token.address} symbol={token.symbol} size={56} />
               <div className="min-w-0 flex-1">

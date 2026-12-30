@@ -31,7 +31,8 @@ export type ModuleId =
   | "push"
   | "api.track"
   | "api.push"
-  | "api.watch";
+  | "api.watch"
+  | "api.scan";
 
 export type ModuleStatus = "ok" | "degraded" | "down" | "disabled" | "idle";
 
@@ -162,6 +163,7 @@ export interface RadarToken {
   bondingCurveProgress: number | null;
   graduated: boolean | null;
   organicScore: number | null;
+  jupMcap: number | null;
   gtScore: number | null;
   pools: PoolInfo[];
   safety: SafetyReport;
@@ -190,6 +192,9 @@ export interface FeedPayload {
 export interface TokenDetailPayload {
   token: RadarToken;
   chartUrl: string;
+  filterReasons?: string[];
+  wouldAlert?: boolean;
+  early?: boolean;
 }
 
 export interface ModuleHealth {

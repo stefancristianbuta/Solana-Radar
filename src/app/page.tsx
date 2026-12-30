@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { FeedHeader } from "@/components/FeedHeader";
+import { ScanBar } from "@/components/ScanBar";
 import { RugBadge } from "@/components/RugBadge";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { TokenLogo } from "@/components/TokenLogo";
@@ -115,6 +116,8 @@ export default function FeedPage() {
         filtersOpen={openFilters}
         onToggleFilters={() => setOpenFilters((v) => !v)}
       />
+
+      <ScanBar />
 
       <div className="px-4 pt-3">
       <p className="mb-3 text-xs text-white/40">Early runners across pump.fun, PumpSwap, Raydium, Meteora</p>

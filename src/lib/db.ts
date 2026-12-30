@@ -54,6 +54,27 @@ const MIGRATIONS = [
   `ALTER TABLE coins ADD COLUMN age_at_detection REAL`,
   `ALTER TABLE coins ADD COLUMN rug_risk_at_detection TEXT`,
   `ALTER TABLE coins ADD COLUMN detection_json TEXT`,
+  `UPDATE coins
+     SET peak_mcap = CASE
+       WHEN current_mcap IS NOT NULL AND mcap_at_detection > 0 AND current_mcap <= mcap_at_detection * 50 THEN
+         CASE WHEN current_mcap > mcap_at_detection THEN current_mcap ELSE mcap_at_detection END
+       ELSE mcap_at_detection
+     END,
+     peak_price = CASE
+       WHEN current_mcap IS NOT NULL AND mcap_at_detection > 0 AND current_mcap <= mcap_at_detection * 50 THEN current_price
+       ELSE price_at_detection
+     END
+   WHERE mcap_at_detection > 0
+     AND mcap_at_detection < 2000000
+     AND peak_mcap > mcap_at_detection * 50
+     AND peak_mcap > 10000000`,
+  `UPDATE coins
+     SET current_mcap = mcap_at_detection,
+         current_price = price_at_detection
+   WHERE mcap_at_detection > 0
+     AND mcap_at_detection < 2000000
+     AND current_mcap > mcap_at_detection * 50
+     AND current_mcap > 10000000`,
 ];
 
 const g = globalThis as typeof globalThis & {

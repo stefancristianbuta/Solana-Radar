@@ -20,8 +20,11 @@ import {
 import { fetchRecent, fetchTokens as fetchJupTokens, fetchTopTraded, type JupToken } from "./sources/jupiter";
 import { fetchCurrentlyLive, type PumpCoin } from "./sources/pumpfun";
 import { fetchReport, type RugReport } from "./sources/rugcheck";
-import { emptyQualityStats, evaluateQuality, loadThresholds, type QualityStats } from "./quality";
+import { emptyQualityStats, evaluateQuality as evaluateQualityGate, loadThresholds, type QualityStats } from "./quality";
 import { refreshScoreAndRisk } from "./rescore";
+import { evaluateQuality } from "./quality";
+import { telegramEligible } from "./rug";
+import { startTelegramScanPoller } from "./telegramScan";
 import { recordFeed } from "./history";
 import { alertFeed, enrichTokens, notifyWatchers } from "./signals";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
@@ -192,7 +195,7 @@ function applyQualityGate(tokens: RadarToken[], s: FeedState): RadarToken[] {
     seen.add(token.address);
     const prev = s.hysteresis.get(token.address);
     const stay = Boolean(prev?.inFeed);
-    const decision = evaluateQuality(token, {
+    const decision = evaluateQualityGate(token, {
       stay,
       prevLiquidity: prev?.lastLiq ?? null,
       thresholds,
@@ -327,6 +330,7 @@ export function startFeedLoop(): void {
   s.timer = setInterval(() => {
     void refreshFeed();
   }, interval);
+  startTelegramScanPoller();
 }
 
 export function getFeed(): FeedPayload {
@@ -353,15 +357,15 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
   const s = state();
   const feedToken = s.byMint.get(mint);
 
-  const needsCarbium = !feedToken?.description || !feedToken?.imageUrl;
-  const [pairs, jupRows, rug, pumpLive, carbium, helius] = await Promise.all([
+  const [pairs, jupRows, rug, pumpLive, helius] = await Promise.all([
     fetchTokenPairs(mint).catch(() => [] as DsPair[]),
     fetchJupTokens([mint]).catch(() => [] as JupToken[]),
     fetchReport(mint),
     fetchCurrentlyLive().catch(() => [] as PumpCoin[]),
-    needsCarbium ? fetchCarbium(mint) : Promise.resolve(null),
     fetchHelius(mint),
   ]);
+  const needsCarbium = !feedToken?.description || !feedToken?.imageUrl;
+  const carbium = needsCarbium ? await fetchCarbium(mint) : null;
 
   const needGt = !feedToken?.description && pairs.length === 0;
   const [gtInfo, gtPools] = needGt
@@ -397,7 +401,17 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
   const replace = (rows: RadarToken[]) => rows.map((row) => (row.address === mint ? synced : row));
   s.tokens = replace(s.tokens);
   s.lastGood = replace(s.lastGood);
-  const payload = { token: synced, chartUrl: chartUrl(synced.pairAddress) };
+  const decision = evaluateQuality(synced, { stay: false });
+  const payload = {
+    token: synced,
+    chartUrl: chartUrl(synced.pairAddress),
+    filterReasons: decision.reasons,
+    wouldAlert:
+      synced.safety.sources.includes("rugcheck") &&
+      telegramEligible(synced) &&
+      (synced.ageMs == null || synced.ageMs <= Number(process.env.TELEGRAM_MAX_AGE_H || 6) * 3_600_000),
+    early: synced.ageMs == null || synced.ageMs <= 2 * 3_600_000,
+  };
   detailCache().set(mint, { payload, expiresAt: Date.now() + 45_000 });
   if (detailCache().size > 80) {
     const first = detailCache().keys().next().value;
