@@ -98,15 +98,22 @@ export async function recordFeed(tokens: RadarToken[]): Promise<void> {
     let saved = 0;
     let failed = 0;
     let lastError: unknown = null;
-    for (const token of tokens) {
-      try {
-        const mcap = token.marketCap ?? token.fdv;
-        const existing = await db.all<{
+    const existingRows = tokens.length
+      ? await db.all<{
           mint: string;
           peak_mcap: number | null;
           peak_price: number | null;
           peak_at: string | null;
-        }>("SELECT mint, peak_mcap, peak_price, peak_at FROM coins WHERE mint = $1", [token.address]);
+        }>(
+          `SELECT mint, peak_mcap, peak_price, peak_at FROM coins WHERE mint IN (${tokens.map((_, i) => `$${i + 1}`).join(",")})`,
+          tokens.map((token) => token.address),
+        )
+      : [];
+    const existingByMint = new Map(existingRows.map((row) => [row.mint, row]));
+    for (const token of tokens) {
+      try {
+        const mcap = token.marketCap ?? token.fdv;
+        const existing = existingByMint.has(token.address) ? [existingByMint.get(token.address)!] : [];
         if (!existing.length) {
           if (!isEarlyCoin(token)) continue;
           await db.run(

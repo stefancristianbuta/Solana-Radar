@@ -84,12 +84,16 @@ function store(): Map<ModuleId, ModuleState> {
         id === "helius" || id === "helius.stream"
           ? Boolean(process.env.HELIUS_API_KEY)
           : id === "birdeye"
-            ? Boolean(process.env.BIRDEYE_API_KEY)
+            ? false
             : id === "telegram"
               ? Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
               : id === "x"
-                ? Boolean(process.env.X_BEARER_TOKEN)
-                : true;
+                ? false
+                : id === "smartmoney"
+                  ? Boolean(process.env.SMART_MONEY_WALLETS)
+                  : id === "metaplex"
+                    ? false
+                    : true;
       g.__radarTelemetry.set(id, empty(id, enabled));
     }
   }
@@ -130,11 +134,20 @@ export function recordSuccess(
   if (opts.items) s.itemsProcessed += opts.items;
   if (opts.cacheHit === true) s.cacheHits += 1;
   if (opts.cacheHit === false) s.cacheMisses += 1;
-  log("info", id, "success", {
-    latencyMs: Math.round(opts.latencyMs),
-    items: opts.items ?? 0,
-    cacheHit: opts.cacheHit ?? null,
-  });
+  maybeLogSummary();
+}
+
+const summaryState = globalThis as typeof globalThis & { __radarTelemetrySummaryAt?: number };
+
+function maybeLogSummary(): void {
+  const now = Date.now();
+  if (summaryState.__radarTelemetrySummaryAt && now - summaryState.__radarTelemetrySummaryAt < 60_000) return;
+  summaryState.__radarTelemetrySummaryAt = now;
+  const modules = snapshotAll();
+  const brief = Object.values(modules)
+    .filter((m) => m.successCount || m.errorCount)
+    .map((m) => `${m.id}:${m.status}:${m.successCount}/${m.errorCount}`);
+  log("info", "feed", "telemetry_summary", { modules: brief.join(",") });
 }
 
 export function recordRateLimitHit(id: ModuleId): void {
@@ -164,9 +177,15 @@ export function recordFailure(
   });
 }
 
+const ON_DEMAND = new Set<ModuleId>(["logos", "carbium", "db", "api.logo", "api.token", "api.track", "api.push"]);
+
 function deriveStatus(s: ModuleState): ModuleStatus {
   if (!s.enabled) return "disabled";
   if (!s.lastSuccessAt && !s.lastFailureAt) return "idle";
+  if (s.successCount === 0 && s.errorCount > 0) {
+    const failAge = s.lastFailureAt != null ? Date.now() - s.lastFailureAt : 0;
+    return failAge < 60_000 && s.errorCount >= 3 ? "down" : "degraded";
+  }
   const now = Date.now();
   const successAge = s.lastSuccessAt != null ? now - s.lastSuccessAt : Number.POSITIVE_INFINITY;
   const failAge = s.lastFailureAt != null ? now - s.lastFailureAt : Number.POSITIVE_INFINITY;
@@ -175,10 +194,11 @@ function deriveStatus(s: ModuleState): ModuleStatus {
   if (failedAfterSuccess && failAge < 180_000) {
     return failAge < 60_000 && s.errorCount >= 3 && successAge >= 180_000 ? "down" : "degraded";
   }
+  if (ON_DEMAND.has(s.id) && s.lastSuccessAt && !failedAfterSuccess) return "ok";
   if (successAge < 180_000) return "ok";
   if (failAge < 180_000) return "degraded";
   if (s.lastSuccessAt && successAge >= 180_000) return "degraded";
-  return "ok";
+  return "idle";
 }
 
 export function snapshotModule(id: ModuleId): ModuleHealth {

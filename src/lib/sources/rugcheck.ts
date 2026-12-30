@@ -37,7 +37,12 @@ async function rcGet<T>(path: string, ttlMs: number, priority = 5): Promise<T> {
     "rugcheck",
     `rc:${path}`,
     ttlMs,
-    async () => fetchJson<T>("rugcheck", `${BASE}${path}`, { timeoutMs: 20_000, priority }),
+    async () =>
+      fetchJson<T>("rugcheck", `${BASE}${path}`, {
+        timeoutMs: 20_000,
+        priority,
+        items: (value) => (Array.isArray(value) ? value.length : value ? 1 : 0),
+      }),
     ttlMs * 4,
   );
 }
@@ -59,18 +64,6 @@ export async function fetchReport(mint: string): Promise<RugReport | null> {
     return report;
   } catch {
     return null;
-  }
-}
-
-export async function fetchNewTokens(): Promise<{ mint: string; symbol?: string; creator?: string }[]> {
-  try {
-    const data = await rcGet<{ mint: string; symbol?: string; creator?: string }[] | null>(
-      "/stats/new_tokens",
-      30_000,
-    );
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
   }
 }
 

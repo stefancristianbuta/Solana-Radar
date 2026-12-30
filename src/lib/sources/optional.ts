@@ -60,26 +60,3 @@ export async function fetchHelius(mint: string): Promise<HeliusMintInfo | null> 
   }
 }
 
-export interface BirdeyeOverview {
-  holder?: number;
-  marketCap?: number;
-  liquidity?: number;
-  v24hUSD?: number;
-}
-
-export async function fetchBirdeye(mint: string): Promise<BirdeyeOverview | null> {
-  const key = process.env.BIRDEYE_API_KEY;
-  if (!key) return null;
-  try {
-    return await cached("birdeye", `be:${mint}`, 60_000, async () => {
-      const data = await fetchJson<{ data?: BirdeyeOverview }>(
-        "birdeye",
-        `https://public-api.birdeye.so/defi/token_overview?address=${mint}`,
-        { headers: { "X-API-KEY": key, "x-chain": "solana" } },
-      );
-      return data.data ?? null;
-    });
-  } catch {
-    return null;
-  }
-}

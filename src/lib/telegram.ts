@@ -124,7 +124,14 @@ export async function deliverTelegram(alert: TelegramAlert, chat: string, bot: s
     disable_web_page_preview: true,
   };
   try {
-    let result = await postTelegram(bot, { ...base, reply_markup: alert.replyMarkup });
+    let result: { ok: boolean; status: number; description: string };
+    try {
+      result = await postTelegram(bot, { ...base, reply_markup: alert.replyMarkup });
+    } catch (err) {
+      const transient = err instanceof Error && /abort|network|fetch|timeout|ECONNRESET|ETIMEDOUT/i.test(err.message);
+      if (!transient) throw err;
+      result = await postTelegram(bot, { ...base, reply_markup: alert.replyMarkup });
+    }
     if (!result.ok && result.status === 400) {
       const mint = alert.replyMarkup.inline_keyboard
         .flat()
