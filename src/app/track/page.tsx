@@ -50,6 +50,7 @@ export default function TrackPage() {
               <div className="text-xs text-white/45">{new Date(coin.detectedAt).toLocaleString()}</div>
               <div className="mt-1 text-xs text-white/60">
                 In {usd(coin.mcapAtDetection)} · peak {usd(coin.peakMcap)} · now {usd(coin.currentMcap)}
+                {coin.rugRiskAtDetection ? ` · rug ${coin.rugRiskAtDetection}` : ""}
               </div>
             </div>
             <div className="text-sm font-bold text-mint">

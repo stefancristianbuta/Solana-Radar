@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { FeedHeader } from "@/components/FeedHeader";
+import { RugBadge } from "@/components/RugBadge";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { TokenLogo } from "@/components/TokenLogo";
 import { ageLabel, clsx, compact, pct, usd } from "@/lib/format";
@@ -16,9 +17,10 @@ type Filters = {
   minLiq: string;
   minScore: string;
   hideUnsafe: boolean;
+  hideHighRug: boolean;
 };
 
-const DEFAULTS: Filters = { minMc: "", maxMc: "", maxAgeH: "", minAgeM: "", minLiq: "", minScore: "", hideUnsafe: false };
+const DEFAULTS: Filters = { minMc: "", maxMc: "", maxAgeH: "", minAgeM: "", minLiq: "", minScore: "", hideUnsafe: false, hideHighRug: false };
 const FILTER_KEY = "radar.filters.v1";
 
 export default function FeedPage() {
@@ -100,6 +102,7 @@ export default function FeedPage() {
       if (filters.minAgeM && (t.ageMs ?? 0) < Number(filters.minAgeM) * 60_000) return false;
       if (filters.minScore && t.score < Number(filters.minScore)) return false;
       if (filters.hideUnsafe && t.safety.unsafe) return false;
+      if (filters.hideHighRug && t.rugRisk === "high") return false;
       return true;
     });
   }, [feed, filters]);
@@ -136,6 +139,14 @@ export default function FeedPage() {
               type="checkbox"
               checked={filters.hideUnsafe}
               onChange={(e) => setFilters({ ...filters, hideUnsafe: e.target.checked })}
+            />
+          </label>
+          <label className="col-span-2 flex items-center justify-between rounded-2xl bg-white/5 px-3 py-3 text-sm">
+            Hide high rug risk
+            <input
+              type="checkbox"
+              checked={filters.hideHighRug}
+              onChange={(e) => setFilters({ ...filters, hideHighRug: e.target.checked })}
             />
           </label>
         </section>
@@ -221,6 +232,7 @@ function TokenCard({
             <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] uppercase tracking-wide text-white/55">
               {token.dexLabel}
             </span>
+            <RugBadge level={token.rugRisk} />
           </div>
           <p className="truncate text-xs text-white/45">{token.name}</p>
         </div>

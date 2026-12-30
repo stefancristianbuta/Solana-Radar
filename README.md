@@ -11,13 +11,16 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Trader-vs-bot **heuristics** (clearly labeled): tx vs volume, buy/sell symmetry, unique traders when available
 - Safety: mint/freeze authority, top-10 concentration, LP lock/burn, creator flags
 - Dead/inactive quality gate before scoring (min MC/liquidity, recent trades, collapse/rug/stalled-curve checks) with hysteresis
-- Radar Score 0–100 with tags, sorted feed, filters (market cap, age, min liquidity, hide unsafe)
+- Organic Score 0–100 with a visible breakdown, plus a separate Rug Risk of low / med / high
+- Early focus: coins above $2M market cap or older than 7 days stay out of the feed, alerts, and new track-record rows
 - Token detail: stats, DexScreener chart, socials, copy CA, links to DexScreener, [fomo](https://fomo.family), Solscan
 - Logos for every coin, proxied and cached
 - Per-module telemetry, `/api/health`, `/api/metrics`, in-app Status page
 
-- Persistent coin history and a Track record page, plus `/api/track-record` JSON
-- Optional Telegram alerts with one-tap contract copy, manipulation badges, smart-money flags, Helius live pump.fun detection
+- Persistent coin history and a Track record page, plus `/api/track-record` JSON with `limit`, `offset`, `since`, and `format=csv`
+- Detection snapshots store score inputs, flags, and rug risk for later backtests (`node scripts/backtest.mjs coins.csv`)
+- Optional Telegram alerts with one-tap contract copy, a low-rug and high-score gate, a default cap of 6 new alerts per hour, and a peaked-and-fading exit alert
+- Manipulation badges, smart-money flags, Helius live pump.fun detection
 - Watchlist, optional iPhone Web Push, saved filters, quick-buy links, optional X mention counts
 
 ## Environment
@@ -35,7 +38,12 @@ Every feature below is optional. With no extra env vars the radar still runs, st
 | `BIRDEYE_API_KEY` | Extra market/holder fill |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token |
 | `TELEGRAM_CHAT_ID` | Chat or channel id |
-| `TELEGRAM_MIN_SCORE` | Minimum score for a new-coin alert. Default 70 |
+| `TELEGRAM_MIN_SCORE` | Minimum organic score for a new-coin alert. Default 70 |
+| `TELEGRAM_MAX_PER_HOUR` | Hard cap on new-coin Telegram alerts. Default 6 |
+| `TELEGRAM_MAX_AGE_H` | Do not send new-coin alerts for coins older than this. Default 6 |
+| `EARLY_MAX_MCAP` | Exclude coins above this market cap. Default 2000000 |
+| `EARLY_MAX_AGE_MS` | Exclude coins older than this. Default 604800000 (7 days) |
+| `RUG_HIGH_MIN_LIQ` `RUG_MED_LIQ` `RUG_HIGH_TOP10` `RUG_MED_TOP10` `RUG_HIGH_RISK_SCORE` | Rug-risk thresholds |
 | `PUBLIC_APP_URL` | Public origin for the Radar button in Telegram alerts |
 | `SMART_MONEY_WALLETS` | Comma-separated wallet addresses |
 | `X_BEARER_TOKEN` | X API bearer token for recent mention counts |

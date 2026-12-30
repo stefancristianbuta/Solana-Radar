@@ -1,5 +1,6 @@
 import { dexLabel } from "./dex";
 import { pickLogo, proxiedLogoUrl, rememberLogo } from "./logos";
+import { applyRugRisk } from "./rug";
 import { buildHeuristics, buildSafety, buySellRatio, scoreToken, volumeAcceleration } from "./score";
 import type { DsPair, DsProfile } from "./sources/dexscreener";
 import { iconUrl, linksFromProfile, windowFromPair } from "./sources/dexscreener";
@@ -340,6 +341,9 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     badges: [],
     smartMoneyCount: 0,
     xMentions: null,
+    scoreBreakdown: [],
+    rugRisk: "med",
+    rugReasons: [],
     fieldSources: {
       logo: logo.source ?? "placeholder",
       description: input.dsProfile?.description
@@ -363,5 +367,5 @@ export function mergeToken(input: MergeInput): RadarToken | null {
   };
 
   const scored = scoreToken(draft);
-  return { ...draft, ...scored, heuristics: scored.heuristics ?? buildHeuristics(draft) };
+  return applyRugRisk({ ...draft, ...scored, heuristics: scored.heuristics ?? buildHeuristics(draft) });
 }

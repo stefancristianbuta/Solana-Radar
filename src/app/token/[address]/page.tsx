@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { RugBadge } from "@/components/RugBadge";
 import { ScoreBadge } from "@/components/ScoreBadge";
 import { TokenLogo } from "@/components/TokenLogo";
 import { ageLabel, clsx, compact, pct, shortAddr, usd } from "@/lib/format";
@@ -78,7 +79,10 @@ export default function TokenPage() {
                   {token.launchPlatform && token.launchPlatform !== token.dexLabel ? ` · ${token.launchPlatform}` : ""}
                 </p>
               </div>
-              <ScoreBadge score={token.score} />
+              <div className="flex flex-col items-end gap-1">
+                <ScoreBadge score={token.score} />
+                <RugBadge level={token.rugRisk} />
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -163,6 +167,8 @@ export default function TokenPage() {
             </p>
           </section>
 
+          <ScoreBreakdown token={token} />
+          <RugBlock token={token} />
           <SafetyBlock token={token} />
           <HeuristicBlock token={token} />
 
@@ -286,6 +292,49 @@ function Quick({ href, label }: { href: string; label: string }) {
     >
       {label}
     </a>
+  );
+}
+
+function ScoreBreakdown({ token }: { token: RadarToken }) {
+  const parts = token.scoreBreakdown ?? [];
+  if (!parts.length) return null;
+  return (
+    <section className="glass mt-3 rounded-3xl p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-white/70">Organic Score</h2>
+        <span className="text-sm font-bold tabular">{token.score}</span>
+      </div>
+      <div className="mt-3 space-y-1.5">
+        {parts.map((part) => (
+          <div key={part.id + part.label} className="flex items-center justify-between text-xs">
+            <span className="text-white/60">{part.label}</span>
+            <span className={clsx("tabular font-semibold", part.delta > 0 ? "text-mint" : part.delta < 0 ? "text-rose" : "text-white/50")}>
+              {part.delta > 0 ? `+${part.delta}` : part.delta}
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function RugBlock({ token }: { token: RadarToken }) {
+  return (
+    <section className="glass mt-3 rounded-3xl p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold text-white/70">Rug Risk</h2>
+        <RugBadge level={token.rugRisk} />
+      </div>
+      {(token.rugReasons?.length ?? 0) > 0 ? (
+        <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-white/60">
+          {token.rugReasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-xs text-white/45">No rug flags from the free checks on this pass.</p>
+      )}
+    </section>
   );
 }
 

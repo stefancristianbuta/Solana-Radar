@@ -110,6 +110,14 @@ export interface RadarTag {
   tone: "good" | "warn" | "bad" | "info";
 }
 
+export type RugRiskLevel = "low" | "med" | "high";
+
+export interface ScorePart {
+  id: string;
+  label: string;
+  delta: number;
+}
+
 export interface FieldSources {
   logo?: string;
   description?: string;
@@ -159,6 +167,9 @@ export interface RadarToken {
   safety: SafetyReport;
   heuristics: HeuristicReport;
   score: number;
+  scoreBreakdown: ScorePart[];
+  rugRisk: RugRiskLevel;
+  rugReasons: string[];
   tags: RadarTag[];
   sources: string[];
   fieldSources: FieldSources;

@@ -55,10 +55,28 @@ export function formatNewCoinAlert(token: RadarToken): TelegramAlert {
   const text = [
     `<b>${symbol}</b> · new on radar`,
     `${name}`,
-    `Score <b>${token.score}</b> · MC <b>${escapeHtml(mc)}</b> · Liq <b>${escapeHtml(liq)}</b>`,
+    `Organic <b>${token.score}</b> · Rug <b>${escapeHtml(token.rugRisk || "med")}</b>`,
+    `MC <b>${escapeHtml(mc)}</b> · Liq <b>${escapeHtml(liq)}</b>`,
     mintLine(token.address),
   ].join("\n");
   return { text, replyMarkup: telegramKeyboard(token.address) };
+}
+
+export function formatExitAlert(input: {
+  symbol: string;
+  mint: string;
+  peakMultiple: number;
+  currentMultiple: number;
+  dropFromPeakPct: number;
+}): TelegramAlert {
+  const symbol = escapeHtml(input.symbol || "UNKNOWN");
+  const text = [
+    `<b>${symbol}</b> · peaked and fading`,
+    `Peak <b>${input.peakMultiple.toFixed(1)}x</b> · now <b>${input.currentMultiple.toFixed(1)}x</b>`,
+    `Down <b>${Math.round(input.dropFromPeakPct)}%</b> from peak`,
+    mintLine(input.mint),
+  ].join("\n");
+  return { text, replyMarkup: telegramKeyboard(input.mint) };
 }
 
 export function formatMoveAlert(input: {

@@ -1,9 +1,9 @@
 import { cached } from "./cache";
 import { getDb, kvGet, kvSet } from "./db";
-import { coinsThatDid, getTrackRecord } from "./history";
+import { alertedCoinMoves, coinsThatDid, isEarlyCoin, newAlertsSince } from "./history";
 import { fetchJson } from "./http";
 import { fetchReport } from "./sources/rugcheck";
-import { deliverTelegram, formatMoveAlert, formatNewCoinAlert, type TelegramAlert } from "./telegram";
+import { deliverTelegram, formatExitAlert, formatNewCoinAlert, type TelegramAlert } from "./telegram";
 import { recordFailure, recordSuccess } from "./telemetry/registry";
 import type { RadarTag, RadarToken } from "./types";
 
@@ -97,7 +97,9 @@ export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> 
       }
 
       token.badges = dedupeBadges(badges);
-      token.score = Math.max(0, token.score - penalty);
+      // Creator and launch-history flags are warnings. Clear rug signals raise risk instead of crushing the organic score.
+      const softPenalty = badges.some((b) => b.id === "dev-sell" || b.id === "bundled") ? Math.min(penalty, 4) : Math.min(penalty, 2);
+      token.score = Math.max(0, token.score - softPenalty);
     }
     recordSuccess("manipulation", { latencyMs: Date.now() - t0, items: top.length });
     recordSuccess("smartmoney", { latencyMs: Date.now() - t0, items: wallets.size });
@@ -173,17 +175,17 @@ function alerted(): Set<string> {
   return alertState.__radarAlerted;
 }
 
-export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Promise<void> {
+export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Promise<boolean> {
   const bot = process.env.TELEGRAM_BOT_TOKEN;
   const chat = process.env.TELEGRAM_CHAT_ID;
-  if (!bot || !chat) return;
-  if (alerted().has(dedupeKey)) return;
+  if (!bot || !chat) return false;
+  if (alerted().has(dedupeKey)) return false;
   try {
     const db = await getDb();
     const existing = await db.all("SELECT id FROM alerts WHERE id = $1", [dedupeKey]);
     if (existing.length) {
       alerted().add(dedupeKey);
-      return;
+      return false;
     }
     await deliverTelegram(alert, chat, bot);
     await db.run("INSERT INTO alerts (id, kind, mint, sent_at) VALUES ($1, $2, $3, $4)", [
@@ -193,36 +195,60 @@ export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Pro
       new Date().toISOString(),
     ]);
     alerted().add(dedupeKey);
+    return true;
   } catch {
     // deliverTelegram already records the module failure
+    return false;
   }
 }
 
 export async function alertFeed(tokens: RadarToken[]): Promise<void> {
   const minScore = Number(process.env.TELEGRAM_MIN_SCORE || 70);
-  for (const token of tokens.slice(0, 12)) {
-    if (token.score >= minScore) {
-      await sendTelegram(formatNewCoinAlert(token), `new:${token.address}`);
-    }
-  }
+  const maxPerHour = Math.max(1, Number(process.env.TELEGRAM_MAX_PER_HOUR || 6));
+  const maxAgeMs = Math.max(1, Number(process.env.TELEGRAM_MAX_AGE_H || 6)) * 3_600_000;
+  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
+  let sentLastHour = 0;
   try {
-    const track = await getTrackRecord(40);
-    for (const coin of track.coins) {
-      if ((coin.peakMultiple ?? 0) >= 2 && coin.currentMcap && coin.mcapAtDetection) {
-        const move = coin.currentMcap / coin.mcapAtDetection;
-        if (move >= 1.5) {
-          await sendTelegram(
-            formatMoveAlert({
-              symbol: coin.symbol,
-              mint: coin.mint,
-              move,
-              peakMultiple: coin.peakMultiple,
-              currentMcap: coin.currentMcap,
-            }),
-            `move:${coin.mint}:${Math.floor(move)}`,
-          );
-        }
-      }
+    sentLastHour = await newAlertsSince(hourAgo);
+  } catch {
+    sentLastHour = 0;
+  }
+  let budget = Math.max(0, maxPerHour - sentLastHour);
+
+  const candidates = tokens
+    .filter((token) => token.rugRisk === "low")
+    .filter((token) => token.score >= minScore)
+    .filter((token) => isEarlyCoin(token))
+    .filter((token) => token.ageMs == null || token.ageMs <= maxAgeMs)
+    .sort((a, b) => b.score - a.score || (a.ageMs ?? 0) - (b.ageMs ?? 0));
+
+  for (const token of candidates) {
+    if (budget <= 0) break;
+    const sent = await sendTelegram(formatNewCoinAlert(token), `new:${token.address}`);
+    if (sent) budget -= 1;
+  }
+
+  try {
+    const live = new Map(tokens.map((token) => [token.address, token]));
+    const rows = await alertedCoinMoves();
+    for (const coin of rows) {
+      if (!coin.mcapAtDetection || !coin.peakMcap || coin.mcapAtDetection <= 0) continue;
+      const peakMultiple = coin.peakMcap / coin.mcapAtDetection;
+      if (peakMultiple < 1.8) continue;
+      const current = live.get(coin.mint)?.marketCap ?? live.get(coin.mint)?.fdv ?? coin.currentMcap;
+      if (current == null || coin.peakMcap <= 0) continue;
+      const dropFromPeakPct = (1 - current / coin.peakMcap) * 100;
+      if (dropFromPeakPct < 40) continue;
+      await sendTelegram(
+        formatExitAlert({
+          symbol: coin.symbol,
+          mint: coin.mint,
+          peakMultiple,
+          currentMultiple: current / coin.mcapAtDetection,
+          dropFromPeakPct,
+        }),
+        `exit:${coin.mint}`,
+      );
     }
   } catch {
     // history optional during first boot

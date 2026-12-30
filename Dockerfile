@@ -22,6 +22,7 @@ RUN addgroup -S radar && adduser -S radar -G radar && mkdir -p /app/data && chow
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
+RUN mkdir -p /app/data && chown -R radar:radar /app/data
 USER radar
 EXPOSE 3000
 CMD ["node", "server.js"]
