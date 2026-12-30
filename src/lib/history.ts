@@ -346,7 +346,7 @@ export async function coinsThatDid(multiple: number): Promise<string[]> {
   return rows.map((r) => r.mint);
 }
 
-export async function alertedCoinMoves(): Promise<
+export async function alertedCoinMoves(sinceIso: string): Promise<
   { mint: string; symbol: string; mcapAtDetection: number | null; peakMcap: number | null; currentMcap: number | null }[]
 > {
   const db = await getDb();
@@ -359,7 +359,8 @@ export async function alertedCoinMoves(): Promise<
   }>(
     `SELECT c.mint, c.symbol, c.mcap_at_detection, c.peak_mcap, c.current_mcap
      FROM coins c
-     INNER JOIN alerts a ON a.mint = c.mint AND a.kind = 'new'`,
+     INNER JOIN alerts a ON a.mint = c.mint AND a.kind = 'new' AND a.sent_at >= $1`,
+    [sinceIso],
   );
   return rows.map((row) => ({
     mint: row.mint,
@@ -370,11 +371,11 @@ export async function alertedCoinMoves(): Promise<
   }));
 }
 
-export async function newAlertsSince(iso: string): Promise<number> {
+export async function alertsSince(iso: string): Promise<number> {
   const db = await getDb();
-  const rows = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM alerts WHERE kind = $1 AND sent_at >= $2", [
-    "new",
-    iso,
-  ]);
+  const rows = await db.all<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM alerts WHERE sent_at >= $1 AND (kind = $2 OR kind = $3)",
+    [iso, "new", "exit"],
+  );
   return Number(rows[0]?.n ?? 0);
 }

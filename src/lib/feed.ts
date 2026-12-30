@@ -23,7 +23,7 @@ import { fetchRecent, fetchTokens as fetchJupTokens, fetchTopTraded, type JupTok
 import { fetchCurrentlyLive, type PumpCoin } from "./sources/pumpfun";
 import { fetchNewTokens, fetchReport, fetchSummary, type RugReport, type RugSummary } from "./sources/rugcheck";
 import { emptyQualityStats, evaluateQuality, loadThresholds, type QualityStats } from "./quality";
-import { applyRugRisk } from "./rug";
+import { refreshScoreAndRisk } from "./rescore";
 import { recordFeed } from "./history";
 import { alertFeed, enrichTokens, heliusMints, notifyWatchers, rememberHeliusMint, startHeliusStream } from "./signals";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
@@ -273,7 +273,7 @@ export async function refreshFeed(): Promise<void> {
             pump: found.pumpByMint.get(token.address) ?? null,
             rugSummary: summaries.get(token.address) ?? null,
           });
-          if (merged) out.push(merged);
+          if (merged) out.push(refreshScoreAndRisk(merged));
         }
         const gated = applyQualityGate(out, s);
         if (!gated.length && s.lastGood.length) return s.lastGood;
@@ -298,7 +298,7 @@ export async function refreshFeed(): Promise<void> {
     void enrichTokens(scored).then((enriched) => {
       const live = state();
       if (live.updatedAt !== s.updatedAt) return;
-      const refreshed = enriched.map((token) => applyRugRisk(token)).sort(rankTokens);
+      const refreshed = enriched.map((token) => refreshScoreAndRisk(token)).sort(rankTokens);
       live.tokens = refreshed;
       live.lastGood = refreshed;
       live.byMint = new Map(refreshed.map((t) => [t.address, t]));
@@ -391,7 +391,7 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
     birdeye,
   });
 
-  const token = merged ?? feedToken ?? null;
+  const token = merged ? refreshScoreAndRisk(merged) : feedToken ?? null;
   if (!token) return null;
   if (feedToken) {
     token.description = token.description || feedToken.description;
@@ -399,9 +399,14 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
     token.logoSource = token.logoSource || feedToken.logoSource;
     if (!token.socials.length) token.socials = feedToken.socials;
     if (!token.websites.length) token.websites = feedToken.websites;
+    token.badges = feedToken.badges?.length ? feedToken.badges : token.badges;
   }
-  s.byMint.set(mint, token);
-  const payload = { token, chartUrl: chartUrl(token.pairAddress) };
+  const synced = refreshScoreAndRisk(token);
+  s.byMint.set(mint, synced);
+  const replace = (rows: RadarToken[]) => rows.map((row) => (row.address === mint ? synced : row));
+  s.tokens = replace(s.tokens);
+  s.lastGood = replace(s.lastGood);
+  const payload = { token: synced, chartUrl: chartUrl(synced.pairAddress) };
   detailCache().set(mint, { payload, expiresAt: Date.now() + 45_000 });
   if (detailCache().size > 80) {
     const first = detailCache().keys().next().value;

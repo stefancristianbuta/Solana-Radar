@@ -65,3 +65,54 @@ export function applyRugRisk<T extends RadarToken>(token: T): T {
   token.rugReasons = risk.reasons;
   return token;
 }
+
+function envFlag(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw == null || raw === "") return fallback;
+  return !["0", "false", "no", "off"].includes(raw.toLowerCase());
+}
+
+export function hardRugFlags(token: RadarToken): string[] {
+  const flags: string[] = [];
+  const top10 = token.safety.top10HolderPct;
+  const badges = new Set((token.badges ?? []).map((b) => b.id));
+  if (token.rugRisk === "high") flags.push(...(token.rugReasons ?? []));
+  if (token.safety.rugged) flags.push("Flagged rugged");
+  if (token.safety.mintAuthorityRevoked === false) flags.push("Mint authority still active");
+  if (token.safety.freezeAuthorityRevoked === false) flags.push("Freeze authority still active");
+  if (top10 != null && top10 >= envNum("RUG_HIGH_TOP10", 50)) flags.push(`Top 10 holders ${top10.toFixed(0)}%`);
+  if (badges.has("bundled")) flags.push("Bundled launch");
+  if (badges.has("dev-sell")) flags.push("Dev selling");
+  if (token.graduated && token.safety.lpLockedOrBurned === false) flags.push("LP unlocked on graduated pool");
+  return [...new Set(flags)];
+}
+
+function softMedReason(reason: string, token: RadarToken): boolean {
+  if (reason.startsWith("Top 10 holders")) {
+    const top10 = token.safety.top10HolderPct ?? 100;
+    return top10 < envNum("RUG_HIGH_TOP10", 50);
+  }
+  if (reason === "Liquidity under $10k") {
+    const liq = token.liquidityUsd ?? 0;
+    return liq >= envNum("RUG_SOFT_MIN_LIQ", 8_000) && token.graduated !== true;
+  }
+  if (reason === "LP not locked or burned") return token.graduated !== true;
+  return (
+    reason === "Creator flag" ||
+    reason === "Serial launcher" ||
+    reason === "Creator still holding" ||
+    reason === "Moderate RugCheck risk" ||
+    reason === "Dev still holding"
+  );
+}
+
+export function telegramEligible(token: RadarToken): boolean {
+  if (hardRugFlags(token).length) return false;
+  const minScore = envNum("TELEGRAM_MIN_SCORE", 70);
+  if (token.rugRisk === "low") return token.score >= minScore;
+  if (token.rugRisk !== "med" || !envFlag("TELEGRAM_ALLOW_SOFT_MED", true)) return false;
+  const medMin = envNum("TELEGRAM_MED_MIN_SCORE", 75);
+  if (token.score < medMin) return false;
+  const reasons = token.rugReasons ?? [];
+  return reasons.length > 0 && reasons.every((reason) => softMedReason(reason, token));
+}

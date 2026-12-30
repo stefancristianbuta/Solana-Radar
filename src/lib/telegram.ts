@@ -52,10 +52,12 @@ export function formatNewCoinAlert(token: RadarToken): TelegramAlert {
   const name = escapeHtml(token.name || token.symbol || "Unknown");
   const mc = usd(token.marketCap ?? token.fdv);
   const liq = usd(token.liquidityUsd);
+  const reasons = (token.rugReasons ?? []).slice(0, 3).map((reason) => escapeHtml(reason));
   const text = [
     `<b>${symbol}</b> · new on radar`,
     `${name}`,
     `Organic <b>${token.score}</b> · Rug <b>${escapeHtml(token.rugRisk || "med")}</b>`,
+    reasons.length ? `Rug notes: ${reasons.join(" · ")}` : "Rug notes: none",
     `MC <b>${escapeHtml(mc)}</b> · Liq <b>${escapeHtml(liq)}</b>`,
     mintLine(token.address),
   ].join("\n");

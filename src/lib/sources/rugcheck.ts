@@ -53,7 +53,10 @@ export async function fetchSummary(mint: string): Promise<RugSummary | null> {
 
 export async function fetchReport(mint: string): Promise<RugReport | null> {
   try {
-    return await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, 1);
+    const report = await rcGet<RugReport>(`/tokens/${mint}/report`, 300_000, 1);
+    const { rememberFullReport } = await import("../safetyCache");
+    rememberFullReport(mint, report);
+    return report;
   } catch {
     return null;
   }
