@@ -1,13 +1,11 @@
 import { isQuoteMint } from "./dex";
 import { mergeToken } from "./merge";
-import { fetchBirdeye, fetchHelius } from "./sources/optional";
-import { fetchCarbium, fetchMetaplex } from "./sources/carbium";
+import { fetchHelius } from "./sources/optional";
+import { fetchCarbium } from "./sources/carbium";
 import {
-  fetchLatestBoosts,
   fetchLatestProfiles,
   fetchTokenPairs,
   fetchTokens,
-  fetchTopBoosts,
   type DsPair,
   type DsProfile,
 } from "./sources/dexscreener";
@@ -21,11 +19,11 @@ import {
 } from "./sources/geckoterminal";
 import { fetchRecent, fetchTokens as fetchJupTokens, fetchTopTraded, type JupToken } from "./sources/jupiter";
 import { fetchCurrentlyLive, type PumpCoin } from "./sources/pumpfun";
-import { fetchNewTokens, fetchReport, fetchSummary, type RugReport, type RugSummary } from "./sources/rugcheck";
+import { fetchReport, type RugReport } from "./sources/rugcheck";
 import { emptyQualityStats, evaluateQuality, loadThresholds, type QualityStats } from "./quality";
 import { refreshScoreAndRisk } from "./rescore";
 import { recordFeed } from "./history";
-import { alertFeed, enrichTokens, heliusMints, notifyWatchers, rememberHeliusMint, startHeliusStream } from "./signals";
+import { alertFeed, enrichTokens, notifyWatchers } from "./signals";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
 import { log } from "./telemetry/log";
 import type { FeedPayload, RadarToken, TokenDetailPayload } from "./types";
@@ -43,8 +41,6 @@ interface FeedState {
   quality: QualityStats;
   hysteresis: Map<string, { inFeed: boolean; failStreak: number; lastLiq: number | null }>;
 }
-
-let heliusStarted = false;
 
 const g = globalThis as typeof globalThis & {
   __radarFeed?: FeedState;
@@ -92,69 +88,97 @@ async function discover(): Promise<{
   pumpByMint: Map<string, PumpCoin>;
   profiles: Map<string, DsProfile>;
 }> {
-  const mints = new Set<string>();
   const gtByMint = new Map<string, GtDiscovered>();
   const jupByMint = new Map<string, JupToken>();
   const pumpByMint = new Map<string, PumpCoin>();
 
-  const [boosts, topBoosts, profiles, jupRecent, jupHot, pumpLive, rugNew] = await Promise.all([
-    fetchLatestBoosts().catch(() => [] as DsProfile[]),
-    fetchTopBoosts().catch(() => [] as DsProfile[]),
+  const thresholds = loadThresholds();
+  const s = state();
+  const tick = s.gtTick++ % 5;
+  const pollRecent = tick === 0;
+
+  const [profiles, jupRecent, jupHot, pumpLive] = await Promise.all([
     fetchLatestProfiles().catch(() => [] as DsProfile[]),
-    fetchRecent().catch(() => [] as JupToken[]),
+    pollRecent ? fetchRecent().catch(() => [] as JupToken[]) : Promise.resolve([] as JupToken[]),
     fetchTopTraded("1h").catch(() => [] as JupToken[]),
     fetchCurrentlyLive().catch(() => [] as PumpCoin[]),
-    fetchNewTokens().catch(() => []),
   ]);
 
-  const profileMap = indexProfiles([...profiles, ...boosts, ...topBoosts]);
-  for (const row of [...boosts, ...topBoosts, ...profiles]) mints.add(row.tokenAddress);
+  const profileMap = indexProfiles(profiles);
+  const buckets: string[][] = [[], [], [], []];
+
   for (const row of jupRecent) {
-    mints.add(row.id);
+    if (!earlyCandidate(row.mcap ?? row.fdv, row.createdAt ? Date.parse(row.createdAt) : null, thresholds)) continue;
+    buckets[0].push(row.id);
     jupByMint.set(row.id, row);
   }
   for (const row of jupHot) {
-    if ((row.mcap ?? 0) < 30_000_000) {
-      mints.add(row.id);
-      jupByMint.set(row.id, row);
-    }
+    if (!earlyCandidate(row.mcap ?? row.fdv, row.createdAt ? Date.parse(row.createdAt) : null, thresholds)) continue;
+    buckets[1].push(row.id);
+    jupByMint.set(row.id, row);
   }
   for (const row of pumpLive) {
-    mints.add(row.mint);
+    const mcap = row.usd_market_cap ?? row.market_cap_usd ?? null;
+    if (!earlyCandidate(mcap, row.created_timestamp ?? null, thresholds)) continue;
+    buckets[2].push(row.mint);
     pumpByMint.set(row.mint, row);
   }
-  for (const row of rugNew) mints.add(row.mint);
-  for (const mint of heliusMints()) mints.add(mint);
 
-  const s = state();
-  const tick = s.gtTick++ % 5;
-  let gtLists: GtDiscovered[][] = [];
+  let gtLists: GtDiscovered[] = [];
   try {
-    if (tick === 0 || tick === 3) gtLists = [await fetchNewPools()];
-    else if (tick === 1) gtLists = [await fetchTrending("5m")];
-    else if (tick === 2) gtLists = [await fetchTrending("1h")];
-    else gtLists = [await fetchDexPools(tick === 4 ? "pumpswap" : "meteora")];
+    if (tick === 0 || tick === 4) gtLists = await fetchNewPools();
+    else if (tick === 1) gtLists = await fetchTrending("5m");
+    else if (tick === 2) gtLists = await fetchTrending("1h");
+    else gtLists = await fetchDexPools("pumpswap");
   } catch {
     gtLists = [];
   }
-  for (const list of gtLists) {
-    for (const row of list) {
-      if (isQuoteMint(row.mint)) continue;
-      mints.add(row.mint);
-      const prev = gtByMint.get(row.mint);
-      if (!prev || (row.liquidityUsd ?? 0) > (prev.liquidityUsd ?? 0)) gtByMint.set(row.mint, row);
+  for (const row of gtLists) {
+    if (isQuoteMint(row.mint)) continue;
+    if (!earlyCandidate(row.marketCap ?? row.fdv, row.createdAt, thresholds)) continue;
+    buckets[3].push(row.mint);
+    const prev = gtByMint.get(row.mint);
+    if (!prev || (row.liquidityUsd ?? 0) > (prev.liquidityUsd ?? 0)) gtByMint.set(row.mint, row);
+  }
+  for (const row of profiles) buckets[3].push(row.tokenAddress);
+
+  const reserved = s.lastGood.map((token) => token.address);
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  const add = (mint: string) => {
+    if (!mint || isQuoteMint(mint) || seen.has(mint) || picked.length >= 120) return;
+    seen.add(mint);
+    picked.push(mint);
+  };
+  for (const mint of reserved.slice(0, 40)) add(mint);
+  let progressed = true;
+  while (picked.length < 120 && progressed) {
+    progressed = false;
+    for (const bucket of buckets) {
+      const mint = bucket.shift();
+      if (!mint) continue;
+      progressed = true;
+      add(mint);
     }
   }
 
-  for (const prev of s.lastGood) mints.add(prev.address);
-
   return {
-    mints: [...mints].filter((m) => m && !isQuoteMint(m)).slice(0, 120),
+    mints: picked,
     gtByMint,
     jupByMint,
     pumpByMint,
     profiles: profileMap,
   };
+}
+
+function earlyCandidate(
+  mcap: number | null | undefined,
+  createdAt: number | null | undefined,
+  thresholds: ReturnType<typeof loadThresholds>,
+): boolean {
+  if (mcap != null && (mcap < thresholds.minMarketCap || mcap > thresholds.earlyMaxMarketCap)) return false;
+  if (createdAt != null && Number.isFinite(createdAt) && Date.now() - createdAt > thresholds.earlyMaxAgeMs) return false;
+  return true;
 }
 
 function applyQualityGate(tokens: RadarToken[], s: FeedState): RadarToken[] {
@@ -236,42 +260,18 @@ export async function refreshFeed(): Promise<void> {
     }
     for (const row of jupRows) found.jupByMint.set(row.id, row);
 
-    const prelim: RadarToken[] = [];
-    for (const mint of found.mints) {
-      const merged = mergeToken({
-        mint,
-        dsPairs: pairsByMint.get(mint) ?? [],
-        dsProfile: found.profiles.get(mint) ?? null,
-        gt: found.gtByMint.get(mint) ?? null,
-        jup: found.jupByMint.get(mint) ?? null,
-        pump: found.pumpByMint.get(mint) ?? null,
-      });
-      if (merged) prelim.push(merged);
-    }
-
-    prelim.sort((a, b) => b.score - a.score);
-    const safetyTargets = prelim.slice(0, 8);
-    const summaries = new Map<string, RugSummary>();
-    const safetyDeadline = Date.now() + 8_000;
-    for (const token of safetyTargets) {
-      if (Date.now() > safetyDeadline) break;
-      const summary = await fetchSummary(token.address);
-      if (summary) summaries.set(token.address, summary);
-    }
-
     const scored = await timed(
       "scoring",
       async () => {
         const out: RadarToken[] = [];
-        for (const token of prelim) {
+        for (const mint of found.mints) {
           const merged = mergeToken({
-            mint: token.address,
-            dsPairs: pairsByMint.get(token.address) ?? [],
-            dsProfile: found.profiles.get(token.address) ?? null,
-            gt: found.gtByMint.get(token.address) ?? null,
-            jup: found.jupByMint.get(token.address) ?? null,
-            pump: found.pumpByMint.get(token.address) ?? null,
-            rugSummary: summaries.get(token.address) ?? null,
+            mint,
+            dsPairs: pairsByMint.get(mint) ?? [],
+            dsProfile: found.profiles.get(mint) ?? null,
+            gt: found.gtByMint.get(mint) ?? null,
+            jup: found.jupByMint.get(mint) ?? null,
+            pump: found.pumpByMint.get(mint) ?? null,
           });
           if (merged) out.push(refreshScoreAndRisk(merged));
         }
@@ -306,10 +306,6 @@ export async function refreshFeed(): Promise<void> {
       void alertFeed(refreshed);
       void notifyWatchers(refreshed);
     });
-    if (!heliusStarted) {
-      heliusStarted = true;
-      startHeliusStream(rememberHeliusMint);
-    }
   } catch (err) {
     recordFailure("feed", err, { latencyMs: Date.now() - t0 });
     if (s.lastGood.length) {
@@ -357,15 +353,14 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
   const s = state();
   const feedToken = s.byMint.get(mint);
 
-  const [pairs, jupRows, rug, summary, pumpLive, carbium, helius, birdeye] = await Promise.all([
+  const needsCarbium = !feedToken?.description || !feedToken?.imageUrl;
+  const [pairs, jupRows, rug, pumpLive, carbium, helius] = await Promise.all([
     fetchTokenPairs(mint).catch(() => [] as DsPair[]),
     fetchJupTokens([mint]).catch(() => [] as JupToken[]),
     fetchReport(mint),
-    fetchSummary(mint),
     fetchCurrentlyLive().catch(() => [] as PumpCoin[]),
-    fetchCarbium(mint),
+    needsCarbium ? fetchCarbium(mint) : Promise.resolve(null),
     fetchHelius(mint),
-    fetchBirdeye(mint),
   ]);
 
   const needGt = !feedToken?.description && pairs.length === 0;
@@ -373,7 +368,6 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
     ? await Promise.all([fetchTokenInfo(mint), fetchTokenPools(mint)])
     : [null, [] as Awaited<ReturnType<typeof fetchTokenPools>>];
 
-  const metaplex = !feedToken?.description && carbium?.metaplex_uri ? await fetchMetaplex(carbium.metaplex_uri) : null;
   const pump = pumpLive.find((c) => c.mint === mint) ?? null;
   const merged = mergeToken({
     mint,
@@ -384,11 +378,8 @@ export async function getTokenDetail(mint: string): Promise<TokenDetailPayload |
     jup: jupRows[0] ?? null,
     pump,
     rug: rug as RugReport | null,
-    rugSummary: summary,
     carbium,
-    metaplex,
     helius,
-    birdeye,
   });
 
   const token = merged ? refreshScoreAndRisk(merged) : feedToken ?? null;

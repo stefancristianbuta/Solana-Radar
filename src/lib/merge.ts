@@ -11,8 +11,8 @@ import type { PumpCoin } from "./sources/pumpfun";
 import { bondingProgress } from "./sources/pumpfun";
 import type { RugReport, RugSummary } from "./sources/rugcheck";
 import { lpLockedPct, top10Pct, topHoldersFromReport } from "./sources/rugcheck";
-import type { CarbiumToken, MetaplexJson } from "./sources/carbium";
-import type { BirdeyeOverview, HeliusMintInfo } from "./sources/optional";
+import type { CarbiumToken } from "./sources/carbium";
+import type { HeliusMintInfo } from "./sources/optional";
 import type { PoolInfo, RadarToken, SocialLink, TimeWindow, WindowStats } from "./types";
 import { isQuoteMint, isTargetDex } from "./dex";
 import { num } from "./http";
@@ -28,9 +28,7 @@ export interface MergeInput {
   rug?: RugReport | null;
   rugSummary?: RugSummary | null;
   carbium?: CarbiumToken | null;
-  metaplex?: MetaplexJson | null;
   helius?: HeliusMintInfo | null;
-  birdeye?: BirdeyeOverview | null;
   gtPools?: GtDiscovered[];
 }
 
@@ -146,7 +144,6 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     input.pump?.website ? [{ type: "website", url: input.pump.website }] : [],
     gtSites,
     input.carbium?.external_url ? [{ type: "website", url: input.carbium.external_url }] : [],
-    input.metaplex?.external_url ? [{ type: "website", url: input.metaplex.external_url }] : [],
   );
   const socials = socialsFrom(dsSocials, profileLinks.socials, jupSocials, pumpSocials, gtSocials);
 
@@ -156,7 +153,6 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     input.gtInfo?.description ||
     input.pump?.description ||
     input.carbium?.description ||
-    input.metaplex?.description ||
     null;
 
   const logo = pickLogo([
@@ -164,7 +160,6 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     { url: input.jup?.icon, source: "jupiter" },
     { url: input.pump?.image_uri, source: "pumpfun" },
     { url: input.carbium?.logo_url, source: "carbium" },
-    { url: input.metaplex?.image, source: "metaplex" },
     { url: input.rug?.fileMeta?.image, source: "rugcheck" },
     { url: input.gtInfo?.image_url || gt?.imageUrl, source: "geckoterminal" },
   ]);
@@ -222,7 +217,6 @@ export function mergeToken(input: MergeInput): RadarToken | null {
       input.rug?.totalHolders ??
       input.gtInfo?.holders?.count ??
       input.jup?.holderCount ??
-      input.birdeye?.holder ??
       null,
     rugged: input.rug?.rugged ?? null,
     riskScore: input.rug?.score_normalised ?? input.rugSummary?.score_normalised ?? null,
@@ -294,7 +288,6 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     input.rug || input.rugSummary ? "rugcheck" : null,
     input.carbium ? "carbium" : null,
     input.helius ? "helius" : null,
-    input.birdeye ? "birdeye" : null,
   ].filter((x): x is string => Boolean(x));
 
   const draft: Omit<RadarToken, "score" | "tags" | "heuristics"> = {
@@ -310,9 +303,9 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     priceUsd: num(pair?.priceUsd) ?? gt?.priceUsd ?? input.jup?.usdPrice ?? null,
     ageMs: created ? Date.now() - created : null,
     pairCreatedAt: created,
-    marketCap: pair?.marketCap ?? gt?.marketCap ?? input.jup?.mcap ?? input.pump?.usd_market_cap ?? input.birdeye?.marketCap ?? null,
+    marketCap: pair?.marketCap ?? gt?.marketCap ?? input.jup?.mcap ?? input.pump?.usd_market_cap ?? null,
     fdv: pair?.fdv ?? gt?.fdv ?? input.jup?.fdv ?? null,
-    liquidityUsd: pair?.liquidity?.usd ?? gt?.liquidityUsd ?? input.jup?.liquidity ?? input.birdeye?.liquidity ?? null,
+    liquidityUsd: pair?.liquidity?.usd ?? gt?.liquidityUsd ?? input.jup?.liquidity ?? null,
     athMarketCap: input.pump?.ath_market_cap ?? null,
     windows,
     volumeAcceleration: volumeAcceleration(windows),
@@ -354,11 +347,9 @@ export function mergeToken(input: MergeInput): RadarToken | null {
             ? "pumpfun"
             : input.carbium?.description
               ? "carbium"
-              : input.metaplex?.description
-                ? "metaplex"
-                : undefined,
+              : undefined,
       socials: dsSocials.length || profileLinks.socials.length ? "dexscreener" : jupSocials.length ? "jupiter" : gtSocials.length ? "geckoterminal" : undefined,
-      holders: input.rug?.totalHolders ? "rugcheck" : input.gtInfo?.holders?.count ? "geckoterminal" : input.jup?.holderCount ? "jupiter" : input.birdeye?.holder ? "birdeye" : undefined,
+      holders: input.rug?.totalHolders ? "rugcheck" : input.gtInfo?.holders?.count ? "geckoterminal" : input.jup?.holderCount ? "jupiter" : undefined,
       creator: input.rug?.creator ? "rugcheck" : input.jup?.dev ? "jupiter" : input.gtInfo?.developer_address ? "geckoterminal" : undefined,
       launchpad: input.jup?.launchpad ? "jupiter" : input.rug?.launchpad ? "rugcheck" : undefined,
       market: pair ? "dexscreener" : gt ? "geckoterminal" : input.jup ? "jupiter" : undefined,

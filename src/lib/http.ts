@@ -4,6 +4,17 @@ import { recordFailure, recordSuccess } from "./telemetry/registry";
 
 const UA = "SolanaRadar/1.0 (+https://github.com/stefancristianbuta/Solana-Radar)";
 
+export function redactUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return url.split("?")[0] ?? url;
+  }
+}
+
 export class HttpError extends Error {
   status: number;
   retryAfterMs?: number;
@@ -65,13 +76,12 @@ export async function fetchJson<T>(
           throw new HttpError(429, `429 rate limit from ${module}`, parseRetryAfter(res.headers.get("retry-after")));
         }
         if (!res.ok) {
-          throw new HttpError(res.status, `${module} HTTP ${res.status} for ${url}`);
+          throw new HttpError(res.status, `${module} HTTP ${res.status} for ${redactUrl(url)}`);
         }
         const value = (await res.json()) as T;
         recordSuccess(module, {
           latencyMs: Date.now() - t0,
           items: opts.items ? opts.items(value) : undefined,
-          cacheHit: false,
         });
         return value;
       } catch (err) {
@@ -113,7 +123,7 @@ export async function fetchBuffer(
         if (arr.length < 32 || arr.length > 1_500_000) {
           throw new Error(`logo payload size ${arr.length}`);
         }
-        recordSuccess(module, { latencyMs: Date.now() - t0, items: 1, cacheHit: false });
+        recordSuccess(module, { latencyMs: Date.now() - t0, items: 1 });
         return { buf: arr, contentType };
       } catch (err) {
         const rateLimited = err instanceof HttpError && err.status === 429;

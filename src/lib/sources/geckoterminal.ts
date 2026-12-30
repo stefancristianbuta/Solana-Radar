@@ -172,23 +172,6 @@ export async function fetchDexPools(dex: string): Promise<GtDiscovered[]> {
   return parsePools(data);
 }
 
-export async function fetchTokensMulti(mints: string[]): Promise<
-  { mint: string; imageUrl: string | null; name?: string; symbol?: string; launchpad?: GtTokenInfo["launchpad_details"] }[]
-> {
-  if (!mints.length) return [];
-  const slice = mints.slice(0, 30);
-  const data = await gtGet<{
-    data?: { attributes?: { address?: string; image_url?: string | null; name?: string; symbol?: string; launchpad_details?: GtTokenInfo["launchpad_details"] } }[];
-  }>(`/networks/solana/tokens/multi/${slice.join(",")}`, 180_000, (v) => v.data?.length ?? 0, 3);
-  return (data.data ?? []).map((row) => ({
-    mint: row.attributes?.address || "",
-    imageUrl: row.attributes?.image_url ?? null,
-    name: row.attributes?.name,
-    symbol: row.attributes?.symbol,
-    launchpad: row.attributes?.launchpad_details ?? null,
-  }));
-}
-
 export async function fetchTokenInfo(mint: string): Promise<GtTokenInfo | null> {
   try {
     const data = await gtGet<{ data?: { attributes?: GtTokenInfo } }>(

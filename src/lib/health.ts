@@ -1,6 +1,8 @@
+import { cacheStats } from "./cache";
 import { dbKindHint } from "./db";
 import { envFlags } from "./envinfo";
 import { feedMeta, startFeedLoop } from "./feed";
+import { limiterSnapshot } from "./limiter";
 import { snapshotAll, startedAt } from "./telemetry/registry";
 import type { HealthPayload } from "./types";
 
@@ -30,5 +32,12 @@ export function buildHealth(): HealthPayload {
     quality: meta.quality,
     env: envFlags(),
     db: dbKindHint(),
+    limiter: limiterSnapshot(),
+    cache: cacheStats(),
+    memory: {
+      rss: process.memoryUsage().rss,
+      heapUsed: process.memoryUsage().heapUsed,
+      heapTotal: process.memoryUsage().heapTotal,
+    },
   };
 }

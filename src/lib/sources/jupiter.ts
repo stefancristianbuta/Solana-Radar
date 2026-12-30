@@ -60,7 +60,7 @@ async function jupGet<T>(path: string, ttlMs: number, items?: (v: T) => number):
 }
 
 export async function fetchRecent(): Promise<JupToken[]> {
-  const data = await jupGet<JupToken[]>("/recent", 45_000, (v) => (Array.isArray(v) ? v.length : 0));
+  const data = await jupGet<JupToken[]>("/recent", 180_000, (v) => (Array.isArray(v) ? v.length : 0));
   return Array.isArray(data) ? data : [];
 }
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { ensureVapid } from "@/lib/signals";
+import { ensureVapid, invalidatePushCache } from "@/lib/signals";
 import { timed } from "@/lib/telemetry/registry";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +22,7 @@ export async function POST(req: Request) {
       "INSERT INTO push_subs (endpoint, json, mints) VALUES ($1, $2, $3) ON CONFLICT (endpoint) DO UPDATE SET json = excluded.json, mints = excluded.mints",
       [sub.endpoint, JSON.stringify(body.subscription), JSON.stringify(body.mints ?? [])],
     );
+    invalidatePushCache();
   });
   return NextResponse.json({ ok: true });
 }

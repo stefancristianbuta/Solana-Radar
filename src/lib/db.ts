@@ -86,14 +86,32 @@ async function openPostgres(url: string): Promise<DbClient> {
   return {
     kind: "postgres",
     async exec(sql) {
-      await pool.query(sql);
+      try {
+        await pool.query(sql);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
     },
     async all<T>(sql: string, params: SqlValue[] = []) {
-      const res = await pool.query(sql, params);
-      return res.rows as T[];
+      try {
+        const res = await pool.query(sql, params);
+        return res.rows as T[];
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
     },
     async run(sql, params = []) {
-      await pool.query(sql, params);
+      try {
+        await pool.query(sql, params);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
     },
   };
 }
@@ -116,15 +134,33 @@ async function openSqlite(): Promise<DbClient> {
   return {
     kind: "sqlite",
     async exec(sql) {
-      db.exec(sql);
+      try {
+        db.exec(sql);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
     },
     async all<T>(sql: string, params: SqlValue[] = []) {
-      const bound = bind(sql, params);
-      return db.prepare(bound.converted).all(...bound.ordered) as T[];
+      try {
+        const bound = bind(sql, params);
+        return db.prepare(bound.converted).all(...bound.ordered) as T[];
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
     },
     async run(sql, params = []) {
-      const bound = bind(sql, params);
-      db.prepare(bound.converted).run(...bound.ordered);
+      try {
+        const bound = bind(sql, params);
+        db.prepare(bound.converted).run(...bound.ordered);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
     },
   };
 }

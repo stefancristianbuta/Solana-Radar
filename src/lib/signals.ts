@@ -1,47 +1,36 @@
-import { cached } from "./cache";
 import { getDb } from "./db";
 import { kvGet, kvSet } from "./db";
-import { alertedCoinMoves, alertsSince, coinsThatDid, isEarlyCoin } from "./history";
+import { alertedCoinMoves, alertsSince, isEarlyCoin } from "./history";
 import { telegramEligible } from "./rug";
-import { fetchJson } from "./http";
 import { fetchReport } from "./sources/rugcheck";
 import { refreshScoreAndRisk } from "./rescore";
 import { deliverTelegram, formatExitAlert, formatNewCoinAlert, type TelegramAlert } from "./telegram";
 import { recordFailure, recordSuccess } from "./telemetry/registry";
 import type { RadarTag, RadarToken } from "./types";
 
-const PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
-
-function rpcUrl(): string {
-  const key = process.env.HELIUS_API_KEY;
-  return key ? `https://mainnet.helius-rpc.com/?api-key=${key}` : "https://api.mainnet-beta.solana.com";
-}
-
-async function rpc<T>(method: string, params: unknown[]): Promise<T> {
-  const mod = process.env.HELIUS_API_KEY ? "helius" : "solana";
-  const data = await fetchJson<{ result?: T; error?: { message?: string } }>(mod, rpcUrl(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: method, method, params }),
-    timeoutMs: 10_000,
-    priority: 1,
-  });
-  if (data.error) throw new Error(data.error.message || "rpc error");
-  return data.result as T;
-}
-
 const enrichState = globalThis as typeof globalThis & { __radarEnriching?: boolean };
+
+async function mapPool<T>(items: T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let index = 0;
+  const runners = Array.from({ length: Math.max(1, concurrency) }, async () => {
+    while (index < items.length) {
+      const current = items[index];
+      index += 1;
+      await worker(current);
+    }
+  });
+  await Promise.all(runners);
+}
 
 export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> {
   if (enrichState.__radarEnriching) return tokens;
   enrichState.__radarEnriching = true;
   const t0 = Date.now();
-  const deadline = t0 + 10_000;
-  const top = tokens.slice(0, 4);
-  const wallets = await loadSmartWallets();
+  const deadline = t0 + 20_000;
+  const wallets = loadSmartWallets();
   try {
-    for (const token of top) {
-      if (Date.now() > deadline) break;
+    await mapPool(tokens, 2, async (token) => {
+      if (Date.now() > deadline) return;
       const badges: RadarTag[] = [...(token.badges ?? [])];
       let penalty = 0;
 
@@ -70,20 +59,8 @@ export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> 
         penalty += 10;
       }
 
-      if (token.creator) {
-        const history = await creatorHistory(token.creator);
-        if (history.launches >= 3) {
-          badges.push({
-            id: "dev-history",
-            label: `Dev ${history.launches} launches`,
-            tone: history.dead >= 2 ? "bad" : "warn",
-          });
-          if (history.dead >= 2) penalty += 6;
-        }
-      }
-
       let smart = 0;
-      if (wallets.size && token.creator) {
+      if (wallets.size) {
         const holders = report?.topHolders ?? [];
         for (const h of holders) {
           const owner = h.owner || h.address;
@@ -96,17 +73,12 @@ export async function enrichTokens(tokens: RadarToken[]): Promise<RadarToken[]> 
       }
       token.smartMoneyCount = smart;
 
-      if (process.env.X_BEARER_TOKEN) {
-        token.xMentions = await mentionCount(token.symbol, token.address);
-      }
-
       token.badges = dedupeBadges(badges);
-      // Creator and launch-history flags are warnings. Clear rug signals raise risk instead of crushing the organic score.
       const softPenalty = badges.some((b) => b.id === "dev-sell" || b.id === "bundled") ? Math.min(penalty, 4) : Math.min(penalty, 2);
       token.score = Math.max(0, token.score - softPenalty);
-    }
-    recordSuccess("manipulation", { latencyMs: Date.now() - t0, items: top.length });
-    recordSuccess("smartmoney", { latencyMs: Date.now() - t0, items: wallets.size });
+    });
+    recordSuccess("manipulation", { latencyMs: Date.now() - t0, items: tokens.length });
+    if (wallets.size) recordSuccess("smartmoney", { latencyMs: Date.now() - t0, items: wallets.size });
   } catch (err) {
     recordFailure("manipulation", err, { latencyMs: Date.now() - t0 });
   } finally {
@@ -120,56 +92,13 @@ function dedupeBadges(badges: RadarTag[]): RadarTag[] {
   return badges.filter((b) => (seen.has(b.id) ? false : (seen.add(b.id), true)));
 }
 
-async function creatorHistory(creator: string): Promise<{ launches: number; dead: number }> {
-  return cached("manipulation", `creator:${creator}`, 30 * 60_000, async () => {
-    try {
-      const sigs = await rpc<{ signature: string }[]>("getSignaturesForAddress", [creator, { limit: 20 }]);
-      const launches = Array.isArray(sigs) ? sigs.length : 0;
-      return { launches, dead: 0 };
-    } catch {
-      return { launches: 0, dead: 0 };
-    }
-  });
-}
-
-async function loadSmartWallets(): Promise<Set<string>> {
-  const set = new Set(
+function loadSmartWallets(): Set<string> {
+  return new Set(
     (process.env.SMART_MONEY_WALLETS || "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  try {
-    const db = await getDb();
-    const rows = await db.all<{ address: string }>("SELECT address FROM smart_wallets");
-    for (const row of rows) set.add(row.address);
-    const winners = await coinsThatDid(10);
-    for (const mint of winners.slice(0, 5)) {
-      const buyers = await db.all<{ wallet: string }>("SELECT wallet FROM early_buyers WHERE mint = $1", [mint]);
-      for (const b of buyers) set.add(b.wallet);
-    }
-  } catch {
-    // optional
-  }
-  return set;
-}
-
-async function mentionCount(symbol: string, mint: string): Promise<number | null> {
-  const token = process.env.X_BEARER_TOKEN;
-  if (!token) return null;
-  try {
-    return await cached("x", `x:${mint}`, 10 * 60_000, async () => {
-      const q = encodeURIComponent(`(${symbol} OR ${mint}) -is:retweet`);
-      const data = await fetchJson<{ meta?: { result_count?: number } }>(
-        "x",
-        `https://api.x.com/2/tweets/search/recent?query=${q}&max_results=10`,
-        { headers: { Authorization: `Bearer ${token}` }, timeoutMs: 8_000, priority: 2 },
-      );
-      return data.meta?.result_count ?? 0;
-    });
-  } catch {
-    return null;
-  }
 }
 
 const alertState = globalThis as typeof globalThis & { __radarAlerted?: Set<string> };
@@ -191,13 +120,23 @@ export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Pro
       alerted().add(dedupeKey);
       return false;
     }
-    await deliverTelegram(alert, chat, bot);
-    await db.run("INSERT INTO alerts (id, kind, mint, sent_at) VALUES ($1, $2, $3, $4)", [
-      dedupeKey,
-      dedupeKey.split(":")[0],
-      dedupeKey.split(":")[1] || null,
-      new Date().toISOString(),
-    ]);
+    try {
+      await db.run("INSERT INTO alerts (id, kind, mint, sent_at) VALUES ($1, $2, $3, $4)", [
+        dedupeKey,
+        dedupeKey.split(":")[0],
+        dedupeKey.split(":")[1] || null,
+        new Date().toISOString(),
+      ]);
+    } catch {
+      alerted().add(dedupeKey);
+      return false;
+    }
+    try {
+      await deliverTelegram(alert, chat, bot);
+    } catch (err) {
+      await db.run("DELETE FROM alerts WHERE id = $1", [dedupeKey]).catch(() => undefined);
+      throw err;
+    }
     alerted().add(dedupeKey);
     return true;
   } catch {
@@ -250,6 +189,7 @@ export async function alertFeed(tokens: RadarToken[]): Promise<void> {
 
   if (!grace) {
     const candidates = tokens
+      .filter((token) => token.safety.sources.includes("rugcheck"))
       .filter((token) => telegramEligible(token))
       .filter((token) => isEarlyCoin(token))
       .filter((token) => token.ageMs == null || token.ageMs <= maxAgeMs)
@@ -304,70 +244,36 @@ export async function alertFeed(tokens: RadarToken[]): Promise<void> {
   }
 }
 
-export function startHeliusStream(onMint: (mint: string) => void): void {
-  const key = process.env.HELIUS_API_KEY;
-  if (!key) return;
-  const g = globalThis as typeof globalThis & { __radarHeliusWs?: boolean };
-  if (g.__radarHeliusWs) return;
-  g.__radarHeliusWs = true;
+const pushCache = globalThis as typeof globalThis & {
+  __radarVapid?: { publicKey: string; privateKey: string };
+  __radarPushSubs?: { endpoint: string; json: string; mints: string | null }[];
+  __radarPushSubsAt?: number;
+};
 
-  let attempt = 0;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  const scheduleReconnect = () => {
-    if (reconnectTimer) return;
-    const wait = Math.min(60_000, 4_000 * 2 ** Math.min(attempt, 4)) + Math.floor(Math.random() * 500);
-    attempt += 1;
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connect();
-    }, wait);
-  };
-  const connect = () => {
-    try {
-      const ws = new WebSocket(`wss://mainnet.helius-rpc.com/?api-key=${key}`);
-      ws.addEventListener("open", () => {
-        attempt = 0;
-        ws.send(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "logsSubscribe",
-            params: [{ mentions: [PUMP_PROGRAM] }, { commitment: "confirmed" }],
-          }),
-        );
-        recordSuccess("helius.stream", { latencyMs: 1, items: 1 });
-      });
-      ws.addEventListener("message", (event) => {
-        const text = String(event.data);
-        const mint = text.match(/[1-9A-HJ-NP-Za-km-z]{32,44}pump/)?.[0];
-        if (mint) onMint(mint);
-      });
-      ws.addEventListener("close", () => {
-        recordFailure("helius.stream", new Error("websocket closed"));
-        scheduleReconnect();
-      });
-      ws.addEventListener("error", () => {
-        recordFailure("helius.stream", new Error("websocket error"));
-      });
-    } catch (err) {
-      recordFailure("helius.stream", err);
-      scheduleReconnect();
-    }
-  };
-  connect();
+export function invalidatePushCache(): void {
+  pushCache.__radarPushSubs = undefined;
+  pushCache.__radarPushSubsAt = undefined;
 }
 
 export async function ensureVapid(): Promise<{ publicKey: string; privateKey: string }> {
+  if (pushCache.__radarVapid) return pushCache.__radarVapid;
   const pub = process.env.VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
-  if (pub && priv) return { publicKey: pub, privateKey: priv };
+  if (pub && priv) {
+    pushCache.__radarVapid = { publicKey: pub, privateKey: priv };
+    return pushCache.__radarVapid;
+  }
   const storedPub = await kvGet("vapid_public");
   const storedPriv = await kvGet("vapid_private");
-  if (storedPub && storedPriv) return { publicKey: storedPub, privateKey: storedPriv };
+  if (storedPub && storedPriv) {
+    pushCache.__radarVapid = { publicKey: storedPub, privateKey: storedPriv };
+    return pushCache.__radarVapid;
+  }
   const webpush = await import("web-push");
   const keys = webpush.generateVAPIDKeys();
   await kvSet("vapid_public", keys.publicKey);
   await kvSet("vapid_private", keys.privateKey);
+  pushCache.__radarVapid = keys;
   return keys;
 }
 
@@ -377,8 +283,15 @@ export async function notifyWatchers(tokens: RadarToken[]): Promise<void> {
     const keys = await ensureVapid();
     const webpush = await import("web-push");
     webpush.setVapidDetails("mailto:radar@localhost", keys.publicKey, keys.privateKey);
-    const db = await getDb();
-    const subs = await db.all<{ endpoint: string; json: string; mints: string | null }>("SELECT endpoint, json, mints FROM push_subs");
+    const fresh = pushCache.__radarPushSubs && pushCache.__radarPushSubsAt && Date.now() - pushCache.__radarPushSubsAt < 60_000;
+    if (!fresh) {
+      const db = await getDb();
+      pushCache.__radarPushSubs = await db.all<{ endpoint: string; json: string; mints: string | null }>(
+        "SELECT endpoint, json, mints FROM push_subs",
+      );
+      pushCache.__radarPushSubsAt = Date.now();
+    }
+    const subs = pushCache.__radarPushSubs ?? [];
     if (!subs.length) {
       recordSuccess("push", { latencyMs: Date.now() - t0, items: 0 });
       return;
@@ -413,14 +326,3 @@ export async function notifyWatchers(tokens: RadarToken[]): Promise<void> {
   }
 }
 
-export function rememberHeliusMint(mint: string): void {
-  const g = globalThis as typeof globalThis & { __radarHeliusMints?: string[] };
-  if (!g.__radarHeliusMints) g.__radarHeliusMints = [];
-  if (!g.__radarHeliusMints.includes(mint)) g.__radarHeliusMints.unshift(mint);
-  g.__radarHeliusMints = g.__radarHeliusMints.slice(0, 40);
-}
-
-export function heliusMints(): string[] {
-  const g = globalThis as typeof globalThis & { __radarHeliusMints?: string[] };
-  return g.__radarHeliusMints ?? [];
-}

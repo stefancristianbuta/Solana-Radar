@@ -228,4 +228,7 @@ export interface HealthPayload {
   quality: QualityDropStats | null;
   env: { name: string; configured: boolean; feature: string }[];
   db: "postgres" | "sqlite" | null;
+  limiter: Record<string, { queued: number; pausedMs: number; tokens: number }>;
+  cache: { entries: number; maxEntries: number };
+  memory: { rss: number; heapUsed: number; heapTotal: number };
 }

@@ -14,30 +14,10 @@ export interface CarbiumToken {
   external_url?: string | null;
 }
 
-export interface MetaplexJson {
-  name?: string;
-  symbol?: string;
-  description?: string;
-  image?: string;
-  external_url?: string;
-  extensions?: Record<string, string>;
-}
-
 export async function fetchCarbium(mint: string): Promise<CarbiumToken | null> {
   try {
-    return await cached("carbium", `carb:${mint}`, 300_000, async () =>
+    return await cached("carbium", `carb:${mint}`, 6 * 60 * 60_000, async () =>
       fetchJson<CarbiumToken>("carbium", `https://tokens.carbium.io/tokens/${mint}`, { timeoutMs: 6_000 }),
-    );
-  } catch {
-    return null;
-  }
-}
-
-export async function fetchMetaplex(uri: string): Promise<MetaplexJson | null> {
-  if (!uri || !/^https?:\/\//i.test(uri)) return null;
-  try {
-    return await cached("metaplex", `meta:${uri}`, 300_000, async () =>
-      fetchJson<MetaplexJson>("metaplex", uri, { timeoutMs: 8_000 }),
     );
   } catch {
     return null;
