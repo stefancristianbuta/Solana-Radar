@@ -23,6 +23,8 @@ const ORDER = [
   "db",
   "history",
   "telegram",
+  "telegram.poll",
+  "api.scan",
   "manipulation",
   "smartmoney",
   "solana",

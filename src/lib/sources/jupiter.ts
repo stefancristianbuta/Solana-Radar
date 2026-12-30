@@ -73,15 +73,18 @@ export async function fetchTopTraded(interval: "5m" | "1h" = "1h"): Promise<JupT
   return Array.isArray(data) ? data : [];
 }
 
-export async function fetchTokens(mints: string[]): Promise<JupToken[]> {
+export async function fetchTokens(mints: string[], opts: { priority?: number; timeoutMs?: number } = {}): Promise<JupToken[]> {
   const unique = [...new Set(mints.filter(Boolean))];
   const out: JupToken[] = [];
   for (const group of chunk(unique, 50)) {
-    const data = await jupGet<JupToken[]>(
-      `/search?query=${group.join(",")}`,
-      60_000,
-      (v) => (Array.isArray(v) ? v.length : 0),
-    );
+    const path = `/search?query=${group.join(",")}`;
+    const data = opts.timeoutMs
+      ? await fetchJson<JupToken[]>("jupiter", `${BASE}${path}`, {
+          items: (v) => (Array.isArray(v) ? v.length : 0),
+          timeoutMs: opts.timeoutMs,
+          priority: opts.priority ?? 12,
+        })
+      : await jupGet<JupToken[]>(path, 60_000, (v) => (Array.isArray(v) ? v.length : 0));
     if (Array.isArray(data)) out.push(...data);
   }
   return out;

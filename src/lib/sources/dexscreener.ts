@@ -66,7 +66,7 @@ export async function fetchLatestProfiles(): Promise<DsProfile[]> {
   });
 }
 
-export async function fetchTokens(mints: string[]): Promise<DsPair[]> {
+export async function fetchTokens(mints: string[], opts: { priority?: number; timeoutMs?: number } = {}): Promise<DsPair[]> {
   const unique = [...new Set(mints.filter(Boolean))];
   const pairs: DsPair[] = [];
   for (const group of chunk(unique, 30)) {
@@ -75,7 +75,7 @@ export async function fetchTokens(mints: string[]): Promise<DsPair[]> {
       const data = await fetchJson<DsPair[]>(
         "dexscreener",
         `${BASE}/tokens/v1/solana/${group.join(",")}`,
-        { items: (v) => (Array.isArray(v) ? v.length : 0) },
+        { items: (v) => (Array.isArray(v) ? v.length : 0), priority: opts.priority, timeoutMs: opts.timeoutMs },
       );
       return Array.isArray(data) ? data : [];
     });
@@ -84,10 +84,12 @@ export async function fetchTokens(mints: string[]): Promise<DsPair[]> {
   return pairs.filter((p) => p.chainId === "solana");
 }
 
-export async function fetchTokenPairs(mint: string): Promise<DsPair[]> {
+export async function fetchTokenPairs(mint: string, opts: { priority?: number; timeoutMs?: number } = {}): Promise<DsPair[]> {
   return cached("dexscreener", `ds:pairs:${mint}`, 45_000, async () => {
     const data = await fetchJson<DsPair[]>("dexscreener", `${BASE}/token-pairs/v1/solana/${mint}`, {
       items: (v) => (Array.isArray(v) ? v.length : 0),
+      priority: opts.priority,
+      timeoutMs: opts.timeoutMs,
     });
     return Array.isArray(data) ? data : [];
   });

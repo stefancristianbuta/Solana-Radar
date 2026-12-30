@@ -40,10 +40,11 @@ export function ScanBar() {
     setError(null);
     try {
       const res = await fetch(`/api/scan?ca=${encodeURIComponent(input)}`, { cache: "no-store" });
-      const data = (await res.json()) as { error?: string; mint?: string; token?: { symbol: string; score: number; rugRisk: string; address: string } };
+      const data = (await res.json()) as { error?: string; mint?: string; pending?: string[]; token?: { symbol: string; score: number; rugRisk: string; address: string } };
       if (!res.ok || !data.token || !data.mint) throw new Error(data.error || "Scan failed");
       remember({ mint: data.mint, symbol: data.token.symbol, score: data.token.score, rugRisk: data.token.rugRisk });
-      router.push(`/token/${data.mint}`);
+      sessionStorage.setItem(`radar.scan.${data.mint}`, JSON.stringify(data));
+      router.push(`/token/${data.mint}${data.pending?.length ? "?pending=1" : ""}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Scan failed");
     } finally {

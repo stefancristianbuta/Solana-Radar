@@ -25,6 +25,7 @@ export const MODULES: ModuleId[] = [
   "db",
   "history",
   "telegram",
+  "telegram.poll",
   "manipulation",
   "smartmoney",
   "helius.stream",
@@ -86,7 +87,7 @@ function store(): Map<ModuleId, ModuleState> {
           ? Boolean(process.env.HELIUS_API_KEY)
           : id === "birdeye"
             ? false
-            : id === "telegram"
+            : id === "telegram" || id === "telegram.poll"
               ? Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
               : id === "x"
                 ? false
