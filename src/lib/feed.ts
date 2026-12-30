@@ -23,6 +23,7 @@ import { fetchRecent, fetchTokens as fetchJupTokens, fetchTopTraded, type JupTok
 import { fetchCurrentlyLive, type PumpCoin } from "./sources/pumpfun";
 import { fetchNewTokens, fetchReport, fetchSummary, type RugReport, type RugSummary } from "./sources/rugcheck";
 import { emptyQualityStats, evaluateQuality, loadThresholds, type QualityStats } from "./quality";
+import { applyRugRisk } from "./rug";
 import { recordFeed } from "./history";
 import { alertFeed, enrichTokens, heliusMints, notifyWatchers, rememberHeliusMint, startHeliusStream } from "./signals";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
@@ -199,9 +200,16 @@ function applyQualityGate(tokens: RadarToken[], s: FeedState): RadarToken[] {
 
   stats.kept = kept.length;
   s.quality = stats;
-  return kept
-    .sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0))
-    .slice(0, 90);
+  return kept.sort(rankTokens).slice(0, 90);
+}
+
+function rankTokens(a: RadarToken, b: RadarToken): number {
+  const riskRank = (token: RadarToken) => (token.rugRisk === "high" ? 1 : 0);
+  if (riskRank(a) !== riskRank(b)) return riskRank(a) - riskRank(b);
+  if (b.score !== a.score) return b.score - a.score;
+  const early = (token: RadarToken) => (token.ageMs != null && token.ageMs <= 2 * 3_600_000 ? 0 : 1);
+  if (early(a) !== early(b)) return early(a) - early(b);
+  return (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0);
 }
 
 export async function refreshFeed(): Promise<void> {
@@ -280,22 +288,23 @@ export async function refreshFeed(): Promise<void> {
       return;
     }
 
-    scored.sort((a, b) => b.score - a.score || (b.windows.h1.volumeUsd ?? 0) - (a.windows.h1.volumeUsd ?? 0));
+    scored.sort(rankTokens);
     s.tokens = scored;
     s.lastGood = scored;
     s.byMint = new Map(scored.map((t) => [t.address, t]));
     s.updatedAt = new Date().toISOString();
     recordSuccess("feed", { latencyMs: Date.now() - t0, items: scored.length });
     log("info", "feed", "refreshed", { tokens: scored.length, discovered: found.mints.length, latencyMs: Date.now() - t0 });
-    void recordFeed(scored);
     void enrichTokens(scored).then((enriched) => {
       const live = state();
       if (live.updatedAt !== s.updatedAt) return;
-      live.tokens = enriched;
-      live.lastGood = enriched;
-      live.byMint = new Map(enriched.map((t) => [t.address, t]));
-      void alertFeed(enriched);
-      void notifyWatchers(enriched);
+      const refreshed = enriched.map((token) => applyRugRisk(token)).sort(rankTokens);
+      live.tokens = refreshed;
+      live.lastGood = refreshed;
+      live.byMint = new Map(refreshed.map((t) => [t.address, t]));
+      void recordFeed(refreshed);
+      void alertFeed(refreshed);
+      void notifyWatchers(refreshed);
     });
     if (!heliusStarted) {
       heliusStarted = true;

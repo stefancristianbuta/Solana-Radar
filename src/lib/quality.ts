@@ -16,6 +16,8 @@ export interface QualityThresholds {
   stayMinMarketCap: number;
   stayMinLiquidity: number;
   stayMinTxH1: number;
+  earlyMaxMarketCap: number;
+  earlyMaxAgeMs: number;
 }
 
 export type DropReason =
@@ -25,7 +27,8 @@ export type DropReason =
   | "collapsed"
   | "volume_vanished"
   | "rug"
-  | "stalled_curve";
+  | "stalled_curve"
+  | "late_or_large";
 
 export interface QualityDecision {
   pass: boolean;
@@ -66,6 +69,8 @@ export function loadThresholds(): QualityThresholds {
     stayMinMarketCap: envNum("QUALITY_STAY_MIN_MC", 10_000),
     stayMinLiquidity: envNum("QUALITY_STAY_MIN_LIQ", Math.round(minLiquidity * 0.9)),
     stayMinTxH1: envNum("QUALITY_STAY_MIN_TX_H1", 6),
+    earlyMaxMarketCap: envNum("EARLY_MAX_MCAP", 2_000_000),
+    earlyMaxAgeMs: envNum("EARLY_MAX_AGE_MS", 7 * 24 * 3_600_000),
   };
 }
 
@@ -95,6 +100,9 @@ export function evaluateQuality(
 
   if (mc < minMc) reasons.push("low_mc");
   if (liq < minLiq) reasons.push("low_liq");
+  if (mc > t.earlyMaxMarketCap || (token.ageMs != null && token.ageMs > t.earlyMaxAgeMs)) {
+    reasons.push("late_or_large");
+  }
 
   const recent =
     tx(m5) >= (opts.stay ? 1 : t.minTxM5) ||
@@ -150,6 +158,7 @@ export function emptyQualityStats(): QualityStats {
       volume_vanished: 0,
       rug: 0,
       stalled_curve: 0,
+      late_or_large: 0,
     },
   };
 }

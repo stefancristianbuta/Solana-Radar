@@ -16,7 +16,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ address: string
     if (cached) return NextResponse.json(cached, { headers: { "Cache-Control": "no-store" } });
   }
   try {
-    const payload = await timed("api.token", async () => getTokenDetail(address), (v) => (v ? 1 : 0));
+    const cached = getCachedToken(address);
+    const detail = timed("api.token", async () => getTokenDetail(address), (v) => (v ? 1 : 0));
+    const payload = cached
+      ? await Promise.race([
+          detail,
+          new Promise<typeof cached>((resolve) => setTimeout(() => resolve(cached), 8_000)),
+        ])
+      : await detail;
     if (!payload) return NextResponse.json({ error: "Token not found" }, { status: 404 });
     return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {

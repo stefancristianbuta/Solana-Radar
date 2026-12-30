@@ -51,6 +51,9 @@ const MIGRATIONS = [
     wallet TEXT NOT NULL,
     PRIMARY KEY (mint, wallet)
   )`,
+  `ALTER TABLE coins ADD COLUMN age_at_detection REAL`,
+  `ALTER TABLE coins ADD COLUMN rug_risk_at_detection TEXT`,
+  `ALTER TABLE coins ADD COLUMN detection_json TEXT`,
 ];
 
 const g = globalThis as typeof globalThis & {
@@ -132,7 +135,12 @@ async function migrate(db: DbClient): Promise<void> {
   for (let i = 1; i < MIGRATIONS.length; i++) {
     const id = `m${i}`;
     if (applied.has(id)) continue;
-    await db.exec(MIGRATIONS[i]);
+    try {
+      await db.exec(MIGRATIONS[i]);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/duplicate column|already exists/i.test(message)) throw err;
+    }
     if (db.kind === "postgres") {
       await db.run("INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)", [id, new Date().toISOString()]);
     } else {
