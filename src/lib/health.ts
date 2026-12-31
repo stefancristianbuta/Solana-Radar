@@ -1,6 +1,6 @@
 import { cacheStats } from "./cache";
-import { paperRuntime } from "./paper/engine";
-import { paperTelemetrySnapshot } from "./paper/telemetry";
+import { paperRuntime, readPaperStrategyVersion } from "./paper/engine";
+import { paperTelemetrySnapshot, setPaperStrategyVersion } from "./paper/telemetry";
 import { dbKindHint } from "./db";
 import { envFlags } from "./envinfo";
 import { feedMeta, startFeedLoop } from "./feed";
@@ -11,6 +11,8 @@ import type { HealthPayload } from "./types";
 export async function buildHealth(): Promise<HealthPayload> {
   startFeedLoop();
   const modules = snapshotAll();
+  const strategyVersion = await readPaperStrategyVersion();
+  if (strategyVersion) setPaperStrategyVersion(strategyVersion);
   const paperTelemetry = paperTelemetrySnapshot();
   if (modules.paper) {
     modules.paper = {

@@ -1,5 +1,13 @@
 import { buildSafety } from "./score";
-import { lpLockedPct, top10Pct, topHoldersFromReport, type RugReport } from "./sources/rugcheck";
+import {
+  creatorBalancePctFromReport,
+  graphInsidersDetected,
+  insiderNetworkCount,
+  lpLockedPct,
+  top10Pct,
+  topHoldersFromReport,
+  type RugReport,
+} from "./sources/rugcheck";
 import type { RadarToken, SafetyReport, TopHolder } from "./types";
 
 export interface FullSafetySnap {
@@ -13,6 +21,11 @@ export interface FullSafetySnap {
   creator: string | null;
   topHolders: TopHolder[];
   risks: SafetyReport["risks"];
+  creatorBalancePct: number | null;
+  graphInsidersDetected: number | null;
+  insiderNetworkCount: number | null;
+  top1HolderPct: number | null;
+  totalHolders: number | null;
 }
 
 const g = globalThis as typeof globalThis & { __radarFullSafety?: Map<string, FullSafetySnap> };
@@ -44,6 +57,11 @@ export function rememberFullReport(mint: string, report: RugReport): void {
       level: r.level || "warn",
       description: r.description,
     })),
+    creatorBalancePct: creatorBalancePctFromReport(report),
+    graphInsidersDetected: graphInsidersDetected(report),
+    insiderNetworkCount: insiderNetworkCount(report),
+    top1HolderPct: holders[0]?.pct ?? null,
+    totalHolders: report.totalHolders ?? null,
   });
   if (cache().size > 80) {
     const oldest = [...cache().entries()].sort((a, b) => a[1].at - b[1].at)[0];
@@ -86,16 +104,23 @@ export function applyFullSafety(token: RadarToken, snap: FullSafetySnap): RadarT
     top10HolderPct: stricterMax(token.safety.top10HolderPct, snap.top10HolderPct),
     lpLockedPct: stricterMin(token.safety.lpLockedPct, snap.lpLockedPct),
     creator: snap.creator || token.safety.creator,
-    creatorBalancePct: token.safety.creatorBalancePct,
-    totalHolders: token.safety.totalHolders,
+    creatorBalancePct: snap.creatorBalancePct ?? token.safety.creatorBalancePct,
+    totalHolders: snap.totalHolders ?? token.safety.totalHolders,
     rugged: token.safety.rugged || snap.rugged,
     riskScore: stricterMax(token.safety.riskScore, snap.riskScore),
     risks: snap.risks.length ? snap.risks : token.safety.risks,
     sources: token.safety.sources.includes("rugcheck") ? token.safety.sources : [...token.safety.sources, "rugcheck"],
     creatorFlags: token.safety.creatorFlags,
+    graphInsidersDetected: snap.graphInsidersDetected ?? token.safety.graphInsidersDetected,
+    insiderNetworkCount: snap.insiderNetworkCount ?? token.safety.insiderNetworkCount,
+    top1HolderPct: snap.top1HolderPct ?? token.safety.top1HolderPct,
+    jupiterSus: token.safety.jupiterSus,
+    devMints: token.safety.devMints,
   });
   token.safety = safety;
   if (snap.topHolders.length) token.topHolders = snap.topHolders;
+  if (snap.totalHolders != null) token.holdersCount = snap.totalHolders;
+  if (snap.creator) token.creator = token.creator || snap.creator;
   if (snap.top10HolderPct != null || snap.riskScore != null) {
     token.fieldSources = { ...token.fieldSources, safety: "rugcheck" };
   }

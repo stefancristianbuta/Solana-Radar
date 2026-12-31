@@ -74,6 +74,11 @@ export function buildSafety(input: {
   risks: { name: string; level: string; description?: string }[];
   sources: string[];
   creatorFlags: string[];
+  graphInsidersDetected?: number | null;
+  insiderNetworkCount?: number | null;
+  top1HolderPct?: number | null;
+  jupiterSus?: boolean | null;
+  devMints?: number | null;
 }): SafetyReport {
   const unsafeReasons: string[] = [];
   if (input.mintAuthorityRevoked === false) unsafeReasons.push("Mint authority still active");
@@ -101,6 +106,11 @@ export function buildSafety(input: {
     creatorFlags: input.creatorFlags,
     unsafe: unsafeReasons.length > 0,
     unsafeReasons,
+    graphInsidersDetected: input.graphInsidersDetected ?? null,
+    insiderNetworkCount: input.insiderNetworkCount ?? null,
+    top1HolderPct: input.top1HolderPct ?? null,
+    jupiterSus: input.jupiterSus ?? null,
+    devMints: input.devMints ?? null,
   };
 }
 

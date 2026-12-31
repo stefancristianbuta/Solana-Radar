@@ -91,6 +91,11 @@ export interface SafetyReport {
   creatorFlags: string[];
   unsafe: boolean;
   unsafeReasons: string[];
+  graphInsidersDetected: number | null;
+  insiderNetworkCount: number | null;
+  top1HolderPct: number | null;
+  jupiterSus: boolean | null;
+  devMints: number | null;
 }
 
 export interface HeuristicReport {

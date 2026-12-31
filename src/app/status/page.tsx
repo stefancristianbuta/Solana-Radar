@@ -162,12 +162,14 @@ function PaperTelemetry({ data }: { data: unknown }) {
     degradedReasons: string[];
     status: string;
     positions: { strategy: string; symbol: string | null; mint: string; quoteAgeMs: number | null; source: string; stale: boolean }[];
-    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number>; unavailable?: Record<string, number> }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; whyNoTrades: string | null }>;
+    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number>; unavailable?: Record<string, number>; insiderGraph?: { samples: number; max: number; last: number | null } }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; allTime?: { rejections: Record<string, number>; exits: Record<string, number>; insiderGraph?: { samples: number; max: number; last: number | null } }; whyNoTrades: string | null }>;
+    strategyVersion?: string | null;
     reprice?: { targetMs: number; actualMs: number; latencyMs: number | null; rateLimited: number; dexCallsLastMinute: number };
   };
   return (
     <div className="mt-3 space-y-2 text-xs text-white/60">
       <p>
+        {telemetry.strategyVersion ? `Strategy ${telemetry.strategyVersion}. ` : ""}
         Paper module {telemetry.status}. Last tick {telemetry.lastTickAt ? new Date(telemetry.lastTickAt).toLocaleTimeString() : "none"}
         {telemetry.lastTickMs != null ? ` · ${Math.round(telemetry.lastTickMs)} ms` : ""}. Stale positions {telemetry.stalePositions}.
         {telemetry.reprice
@@ -196,6 +198,12 @@ function PaperTelemetry({ data }: { data: unknown }) {
               .join(" · ") || "none"}
           </div>
           <div className="mt-1 text-white/45">
+            Insider graph:{" "}
+            {stats.lastTick.insiderGraph?.samples
+              ? `${stats.lastTick.insiderGraph.samples} samples · max ${stats.lastTick.insiderGraph.max} · last ${stats.lastTick.insiderGraph.last ?? "—"}`
+              : "none"}
+          </div>
+          <div className="mt-1 text-white/45">
             Rejected:{" "}
             {Object.entries(stats.lastTick.rejections)
               .map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`)
@@ -204,6 +212,18 @@ function PaperTelemetry({ data }: { data: unknown }) {
           <div className="text-white/45">
             Exits since boot:{" "}
             {Object.entries(stats.sinceBoot.exits)
+              .map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`)
+              .join(" · ") || "none"}
+          </div>
+          <div className="text-white/45">
+            Rejected all time:{" "}
+            {Object.entries(stats.allTime?.rejections ?? {})
+              .map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`)
+              .join(" · ") || "none"}
+          </div>
+          <div className="text-white/45">
+            Exits all time:{" "}
+            {Object.entries(stats.allTime?.exits ?? {})
               .map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`)
               .join(" · ") || "none"}
           </div>

@@ -10,7 +10,15 @@ import { jupVolume } from "./sources/jupiter";
 import type { PumpCoin } from "./sources/pumpfun";
 import { bondingProgress } from "./sources/pumpfun";
 import type { RugReport, RugSummary } from "./sources/rugcheck";
-import { lpLockedPct, top10Pct, topHoldersFromReport } from "./sources/rugcheck";
+import {
+  creatorBalancePctFromReport,
+  graphInsidersDetected,
+  insiderNetworkCount,
+  launchpadName,
+  lpLockedPct,
+  top10Pct,
+  topHoldersFromReport,
+} from "./sources/rugcheck";
 import type { CarbiumToken } from "./sources/carbium";
 import type { HeliusMintInfo } from "./sources/optional";
 import type { PoolInfo, RadarToken, SocialLink, TimeWindow, WindowStats } from "./types";
@@ -30,6 +38,13 @@ export interface MergeInput {
   carbium?: CarbiumToken | null;
   helius?: HeliusMintInfo | null;
   gtPools?: GtDiscovered[];
+}
+
+function normalizeLaunchPlatform(value: string): string {
+  const raw = value.trim();
+  const key = raw.toLowerCase().replace(/[\s_-]+/g, "");
+  if (key === "pumpfun" || key === "pump.fun" || raw.toLowerCase() === "pump.fun") return "pump.fun";
+  return dexLabel(raw);
 }
 
 function emptyWindow(): WindowStats {
@@ -205,11 +220,16 @@ export function mergeToken(input: MergeInput): RadarToken | null {
   const creator =
     input.rug?.creator || input.jup?.dev || input.gtInfo?.developer_address || input.pump?.creator || null;
   const creatorPct =
-    num(input.gtInfo?.developer_holding_percentage) ?? input.jup?.audit?.devBalancePercentage ?? null;
+    creatorBalancePctFromReport(input.rug ?? null) ??
+    num(input.gtInfo?.developer_holding_percentage) ??
+    input.jup?.audit?.devBalancePercentage ??
+    null;
   const creatorFlags: string[] = [];
   if ((input.jup?.audit?.devMints ?? 0) >= 20) creatorFlags.push(`Creator minted ${input.jup?.audit?.devMints} tokens`);
   if ((creatorPct ?? 0) >= 8) creatorFlags.push("Creator still holds a large share");
   if (input.rug?.tokenMeta?.mutable) creatorFlags.push("Metadata is mutable");
+  const jupiterSus = input.jup?.audit?.isSus === true ? true : input.jup?.audit ? false : null;
+  const top1HolderPct = topHolders[0]?.pct ?? null;
 
   const safetySources = [
     input.rug || input.rugSummary ? "rugcheck" : null,
@@ -241,6 +261,11 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     })),
     sources: safetySources,
     creatorFlags,
+    graphInsidersDetected: graphInsidersDetected(input.rug ?? null),
+    insiderNetworkCount: insiderNetworkCount(input.rug ?? null),
+    top1HolderPct,
+    jupiterSus,
+    devMints: input.jup?.audit?.devMints ?? null,
   });
 
   const created =
@@ -333,10 +358,13 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     holdersCount: safety.totalHolders,
     topHolders,
     creator,
-    launchPlatform: dexLabel(
-      [input.jup?.launchpad, input.rug?.launchpad, input.rug?.deployPlatform]
-        .map((v) => (v && String(v).toLowerCase() !== "unknown" ? String(v) : null))
-        .find(Boolean) || (dexId.includes("pump") ? "pump.fun" : dexId),
+    launchPlatform: normalizeLaunchPlatform(
+      launchpadName(input.jup?.launchpad) ||
+        launchpadName(input.rug?.launchpad) ||
+        launchpadName(input.rug?.deployPlatform) ||
+        (mint.toLowerCase().endsWith("pump") || dexId === "pumpfun" || dexId === "pump-fun" || dexId === "pump.fun"
+          ? "pump.fun"
+          : dexId),
     ),
     bondingCurveProgress: bonding ?? null,
     graduated: graduated ?? null,

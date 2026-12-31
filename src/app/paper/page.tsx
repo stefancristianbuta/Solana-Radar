@@ -69,6 +69,10 @@ function exitTag(reason: string | null): string {
       return "Time";
     case "liquidity_drain":
       return "Drain";
+    case "flash_crash":
+      return "Flash";
+    case "fast_liquidity_drain":
+      return "Fast liq";
     case "rug":
       return "Rug";
     case "stale_haircut":
@@ -246,6 +250,7 @@ export default function PaperPage() {
         {notice && <p className="mt-1.5 text-[11px] text-amber-200">{notice}</p>}
         {error && <p className="mt-1.5 text-[11px] text-rose">{error}</p>}
         {data?.resetAt && <p className="mt-1 text-[10px] text-white/35">Reset at {new Date(data.resetAt).toLocaleString()}</p>}
+        {data?.strategyVersion && <p className="mt-0.5 text-[10px] text-white/35">{data.strategyVersion}</p>}
         {data?.repriceMs != null && (
           <p className="mt-0.5 text-[10px] text-white/35">Quote {Math.round(data.repriceMs / 100) / 10}s</p>
         )}
@@ -459,6 +464,7 @@ function HistoryRow({ row }: { row: PaperClosedView }) {
 
 function BookStats({ strategy }: { strategy: PaperStrategyView }) {
   const rejects = Object.entries(strategy.rejections ?? {}).sort((a, b) => b[1] - a[1]);
+  const exits = Object.entries(strategy.exits ?? {}).sort((a, b) => b[1] - a[1]);
   const skipped = Object.entries(strategy.unavailable ?? {}).sort((a, b) => b[1] - a[1]);
   return (
     <div>
@@ -481,9 +487,19 @@ function BookStats({ strategy }: { strategy: PaperStrategyView }) {
         </span>
       </div>
       {strategy.whyNoTrades && <p className="mt-1 text-[11px] text-amber-200/80">{strategy.whyNoTrades}</p>}
+      <p className="mt-1 text-[10px] leading-4 text-white/40">
+        Before antirug {strategy.statsBefore?.closed ?? 0} closed · {signedSol(strategy.statsBefore?.realizedPnlSol)} SOL
+        {" · "}
+        After {strategy.statsAfter?.closed ?? 0} closed · {signedSol(strategy.statsAfter?.realizedPnlSol)} SOL
+      </p>
       {rejects.length > 0 && (
         <p className="mt-1 text-[10px] leading-4 text-white/40">
           {rejects.map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`).join(" · ")}
+        </p>
+      )}
+      {exits.length > 0 && (
+        <p className="mt-1 text-[10px] leading-4 text-white/40">
+          exits {exits.map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`).join(" · ")}
         </p>
       )}
       {skipped.length > 0 && (
