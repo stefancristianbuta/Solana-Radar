@@ -58,7 +58,9 @@ Every feature below is optional. With no extra env vars the radar still runs, st
 | `PAPER_TRADING_ENABLED` | Paper-trading kill switch. Default on |
 | `PAPER_TELEGRAM_ENABLED` | Telegram notices for paper buys, sells, and the daily summary. Default on |
 | `PAPER_STARTING_SOL` | Virtual balance per strategy. Default 10 |
-| `PAPER_POSITION_SOL` | Virtual SOL spent per entry for every book. Default 1 |
+| `PAPER_POSITION_SOL` | Virtual SOL spent per entry for Safe, Safe 65, Momentum, Survivor, and Organic. Default 1 |
+| `PAPER_BASELINE_POSITION_SOL` | Virtual SOL spent per Baseline entry. Default 1 |
+| `PAPER_DESK_SIZE_PCT` | Desk entry size as a percentage of current book equity. Default 10 |
 | `PAPER_MAX_OPEN` | Max open positions per strategy. Default 4 |
 | `PAPER_BASELINE_MAX_OPEN` | Max open Baseline positions. Default 8 |
 | `PAPER_COOLDOWN_MS` | Minimum gap between buys in one strategy. Default 90000 |
