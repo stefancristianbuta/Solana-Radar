@@ -129,14 +129,20 @@ export function hasRugcheckDanger(token: RadarToken): boolean {
   });
 }
 
+function poolHolderRows(token: RadarToken): TopHolder[] {
+  const pools = poolAccountSet(token);
+  return (token.topHolders ?? []).filter((holder) => pools.has(holder.address) || Boolean(holder.owner && pools.has(holder.owner)));
+}
+
 export function top10Of(token: RadarToken): number | null {
   const holders = circulatingHolders(token);
   const listed = holders.length ? holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0) : null;
   const aggregate = token.safety.top10HolderPct;
   if (listed == null) return aggregate;
   if (aggregate == null) return listed;
-  // Prefer the more conservative value when the holder list is partial or disagrees with RugCheck.
-  return Math.max(listed, aggregate);
+  // RugCheck's aggregate can include LP/pool accounts. Remove known pool shares before comparing.
+  const poolPct = poolHolderRows(token).reduce((sum, holder) => sum + holder.pct, 0);
+  return Math.max(listed, Math.max(0, aggregate - poolPct));
 }
 
 export function top1Of(token: RadarToken): number | null {
@@ -145,7 +151,9 @@ export function top1Of(token: RadarToken): number | null {
   const aggregate = token.safety.top1HolderPct;
   if (listed == null) return aggregate;
   if (aggregate == null) return listed;
-  return Math.max(listed, aggregate);
+  const poolMax = Math.max(0, ...poolHolderRows(token).map((holder) => holder.pct));
+  // If RugCheck's top holder is a known pool account, use the largest circulating holder instead.
+  return poolMax > 0 && aggregate <= poolMax + 0.5 ? listed : Math.max(listed, aggregate);
 }
 
 export function antiRugRejectReason(id: StrategyId, token: RadarToken, burned?: Set<string>): string | null {
