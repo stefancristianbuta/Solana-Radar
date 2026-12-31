@@ -604,55 +604,57 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
     });
     if (fill.tokenAmount <= 0) continue;
     const opened = new Date().toISOString();
-    await db.run("UPDATE paper_accounts SET cash_sol = cash_sol - $2, updated_at = $3 WHERE strategy = $1", [
-      strategy.id,
-      size,
-      opened,
-    ]);
-    await db.run(
-      `INSERT INTO paper_positions (
-        id, strategy, mint, symbol, logo_url, opened_at, entry_price_usd, entry_liq, qty_tokens, cost_sol,
-        remaining_qty, peak_price_usd, took_profit, last_price_usd, last_liq, last_mark_at, status, pnl_sol,
-        peak_liq, ladder_step, entry_age_ms, creator, entry_mcap, strategy_version, graph_insiders_detected
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19,$20,$21)`,
-      [
-        id("pos"),
+    await db.transaction(async (tx) => {
+      await tx.run("UPDATE paper_accounts SET cash_sol = cash_sol - $2, updated_at = $3 WHERE strategy = $1 AND cash_sol >= $2", [
         strategy.id,
-        candidate.address,
-        candidate.symbol,
-        candidate.logoUrl,
-        opened,
-        fill.priceUsd,
-        fillToken.liquidityUsd,
-        fill.tokenAmount,
         size,
-        fill.tokenAmount,
-        fill.priceUsd,
-        price,
-        fillToken.liquidityUsd,
         opened,
-        fillToken.liquidityUsd,
-        candidate.ageMs,
-        candidate.creator,
-        fillToken.marketCap ?? fillToken.fdv,
+      ]);
+      await tx.run(
+        `INSERT INTO paper_positions (
+          id, strategy, mint, symbol, logo_url, opened_at, entry_price_usd, entry_liq, qty_tokens, cost_sol,
+          remaining_qty, peak_price_usd, took_profit, last_price_usd, last_liq, last_mark_at, status, pnl_sol,
+          peak_liq, ladder_step, entry_age_ms, creator, entry_mcap, strategy_version, graph_insiders_detected
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19,$20,$21)`,
+        [
+          id("pos"),
+          strategy.id,
+          candidate.address,
+          candidate.symbol,
+          candidate.logoUrl,
+          opened,
+          fill.priceUsd,
+          fillToken.liquidityUsd,
+          fill.tokenAmount,
+          size,
+          fill.tokenAmount,
+          fill.priceUsd,
+          price,
+          fillToken.liquidityUsd,
+          opened,
+          fillToken.liquidityUsd,
+          candidate.ageMs,
+          candidate.creator,
+          fillToken.marketCap ?? fillToken.fdv,
+          strategyVersion,
+          fillToken.safety.graphInsidersDetected,
+        ],
+      );
+      await recordTrade({
+        strategy: strategy.id,
+        mint: candidate.address,
+        symbol: candidate.symbol,
+        logo: candidate.logoUrl,
+        side: "buy",
+        reason: "entry",
+        priceUsd: fill.priceUsd,
+        solAmount: size,
+        tokenAmount: fill.tokenAmount,
+        feeSol: fill.feeSol,
+        slippageBps: fill.slippageBps,
+        pnlSol: null,
         strategyVersion,
-        fillToken.safety.graphInsidersDetected,
-      ],
-    );
-    await recordTrade({
-      strategy: strategy.id,
-      mint: candidate.address,
-      symbol: candidate.symbol,
-      logo: candidate.logoUrl,
-      side: "buy",
-      reason: "entry",
-      priceUsd: fill.priceUsd,
-      solAmount: size,
-      tokenAmount: fill.tokenAmount,
-      feeSol: fill.feeSol,
-      slippageBps: fill.slippageBps,
-      pnlSol: null,
-      strategyVersion,
+      }, tx);
     });
     noteEntry(strategy.id);
     await kvSet(`paper_last_buy:${strategy.id}`, opened);
