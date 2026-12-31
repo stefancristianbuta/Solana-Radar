@@ -110,6 +110,7 @@ export interface PaperPayload {
   closed: PaperClosedView[];
   control: Awaited<ReturnType<typeof readPaperControl>>;
   resetAt: string | null;
+  repriceMs: number;
   summary: {
     equitySol: number;
     unrealizedSol: number;
@@ -354,6 +355,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     closed,
     control: await readPaperControl(),
     resetAt: await paperResetAt(),
+    repriceMs: paperTelemetrySnapshot().reprice.actualMs,
     summary: {
       equitySol: strategies.reduce((sum, book) => sum + book.equitySol, 0),
       unrealizedSol: strategies.reduce((sum, book) => sum + book.unrealizedPnlSol, 0),
@@ -362,6 +364,23 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       openPositions: strategies.reduce((sum, book) => sum + book.open.length, 0),
       winRate: closedAll ? winsAll / closedAll : null,
     },
+  };
+}
+
+export async function getPaperLive(): Promise<{
+  generatedAt: string;
+  repriceMs: number;
+  targetMs: number;
+  equitySol: number;
+  open: PaperPositionView[];
+}> {
+  const report = await getPaperReport(1);
+  return {
+    generatedAt: report.generatedAt,
+    repriceMs: paperTelemetrySnapshot().reprice.actualMs,
+    targetMs: paperTelemetrySnapshot().reprice.targetMs,
+    equitySol: report.summary.equitySol,
+    open: report.strategies.flatMap((strategy) => strategy.open),
   };
 }
 

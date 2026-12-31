@@ -5,7 +5,7 @@ import { recordFailure, recordSuccess } from "../telemetry/registry";
 import type { RadarToken } from "../types";
 import { paperConfig, viennaSessionKey } from "./config";
 import { getExecutor } from "./executor";
-import { rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
+import { absurdPaperMultiple, fillPaperLiquidity, rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
 import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
 import { deskUnavailableFields, holdMsFor, positionSolFor, rankCandidate, STRATEGIES, strategyRejectReason } from "./strategies";
 import {
@@ -69,6 +69,10 @@ export interface PaperRuntime {
 
 const g = globalThis as typeof globalThis & {
   __radarPaperTick?: boolean;
+  __radarPaperReprice?: boolean;
+  __radarPaperRepriceAt?: number;
+  __radarPaperLoops?: boolean;
+  __radarPaperRepriceStartedAt?: number;
   __radarPaperRuntime?: PaperRuntime;
   __radarPaperNotes?: { text: string; mint?: string }[];
 };
@@ -131,6 +135,8 @@ async function flushPaperTelegram(): Promise<void> {
   const notes = g.__radarPaperNotes ?? [];
   g.__radarPaperNotes = [];
   if (!notes.length) return;
+  const { holdsPaperLease } = await import("./lease");
+  if (!(await holdsPaperLease())) return;
   const cfg = paperConfig();
   if (!cfg.telegramEnabled) return;
   const bot = process.env.TELEGRAM_BOT_TOKEN;
@@ -312,9 +318,9 @@ async function manageOpen(
     if (position.status !== "open" || position.remaining_qty <= 0) continue;
     const token = live.get(position.mint);
     const quote = fetched.get(position.mint);
-    const fresh = Boolean(token) || Boolean(quote && !quote.poolGone && quote.priceUsd);
-    const liq = token?.liquidityUsd ?? quote?.liquidityUsd ?? null;
-    const rawPrice = token?.priceUsd ?? quote?.priceUsd ?? null;
+    const fresh = Boolean(quote && !quote.poolGone && quote.priceUsd) || Boolean(token);
+    const liq = fillPaperLiquidity(quote?.liquidityUsd, token?.liquidityUsd, position.last_liq);
+    const rawPrice = quote?.priceUsd ?? token?.priceUsd ?? null;
     if (quote?.poolGone && !token) {
       noteConfirmedRug();
       await exitZero(position, solUsd, "rug");
@@ -332,7 +338,8 @@ async function manageOpen(
     }
     const price = sanePaperPrice(rawPrice, liq, position.entry_price_usd);
     if (price == null) {
-      if (fresh && rawPrice != null) {
+      const absurd = rawPrice != null && absurdPaperMultiple(rawPrice, position.entry_price_usd);
+      if (absurd || (fresh && rawPrice != null && liq != null && liq < 500)) {
         noteAbsurd();
         await exitZero(position, solUsd, "absurd_price");
         continue;
@@ -629,6 +636,8 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     runtime.enabled = false;
     return;
   }
+  const { heartbeatPaperLease } = await import("./lease");
+  if (!(await heartbeatPaperLease())) return;
   if (g.__radarPaperTick) return;
   g.__radarPaperTick = true;
   const t0 = Date.now();
@@ -636,6 +645,8 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     const { ensurePaperReset } = await import("./reset");
     await ensurePaperReset();
     await loadPaperTelemetry();
+    const { reconcilePaperTelemetryFromDb } = await import("./telemetry");
+    await reconcilePaperTelemetryFromDb();
     beginPaperTick();
     await ensureAccounts();
     const solUsd = await solUsdPrice();
@@ -644,9 +655,14 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     await repairStaleZeroCloses();
     const open = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
     const live = new Map(tokens.map((token) => [token.address, token]));
-    const missing = open.filter((row) => !live.has(row.mint)).map((row) => row.mint);
-    const fetched = await fetchPositionQuotes(missing);
-    await manageOpen(open, live, solUsd, fetched.quotes);
+    const repriceAge = Date.now() - (g.__radarPaperRepriceAt ?? 0);
+    if (repriceAge > 5_000) {
+      const fetched = await fetchPositionQuotes(
+        open.map((row) => row.mint),
+        { fresh: true },
+      );
+      await manageOpen(open, live, solUsd, fetched.quotes);
+    }
     const { paperEntriesAllowed } = await import("./control");
     if (await paperEntriesAllowed()) await maybeBuy(tokens, solUsd);
     await markDrawdowns(solUsd);
@@ -659,23 +675,20 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     runtime.lastTickAt = new Date().toISOString();
     runtime.lastError = null;
     const stillOpen = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
-    const cfg = paperConfig();
     const quotes: PositionQuote[] = stillOpen.map((row) => {
-      const token = live.get(row.mint);
-      const quote = fetched.quotes.get(row.mint);
       const markedAt = row.last_mark_at ? Date.parse(row.last_mark_at) : NaN;
-      const quoted = Boolean(token) || Boolean(quote?.priceUsd);
-      const quoteAgeMs = quoted && quoteAt ? Math.max(0, Date.now() - Date.parse(quoteAt)) : Number.isFinite(markedAt) ? Date.now() - markedAt : null;
-      const stale = !quoted || quoteAgeMs == null || quoteAgeMs > cfg.staleMs;
+      const quoteAgeMs = Number.isFinite(markedAt) ? Date.now() - markedAt : null;
+      const stale = quoteAgeMs == null || quoteAgeMs > cfg.staleMs;
       return {
         strategy: row.strategy,
         mint: row.mint,
         symbol: row.symbol,
         quoteAgeMs,
-        source: token ? token.fieldSources?.market || token.sources?.[0] || "feed" : quote?.source || "last_mark",
+        source: "last_mark",
         stale,
       };
     });
+    void quoteAt;
     const lastEntries = await db.all<{ strategy: string; opened_at: string }>(
       "SELECT strategy, MAX(opened_at) AS opened_at FROM paper_positions GROUP BY strategy",
     );
@@ -756,6 +769,102 @@ export async function closeAllPaperPositions(live?: Map<string, RadarToken>, sol
     }
     await sellPosition(position, position.remaining_qty, price, token?.liquidityUsd ?? position.last_liq ?? 500, solUsd, "stop_total", true);
   }
+}
+
+export async function repricePaperPositions(): Promise<void> {
+  const cfg = paperConfig();
+  if (!cfg.enabled) return;
+  const { heartbeatPaperLease } = await import("./lease");
+  if (!(await heartbeatPaperLease())) return;
+  if (g.__radarPaperReprice || g.__radarPaperTick) return;
+  g.__radarPaperReprice = true;
+  const t0 = Date.now();
+  try {
+    const { ensurePaperReset } = await import("./reset");
+    await ensurePaperReset();
+    const db = await paperDb();
+    const open = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
+    const { noteReprice } = await import("./telemetry");
+    if (!open.length) {
+      noteReprice({ intervalMs: 0, latencyMs: 0, rateLimited: false, positions: [] });
+      return;
+    }
+    const solUsd = await solUsdPrice();
+    if (solUsd == null) return;
+    const fetched = await fetchPositionQuotes(
+      open.map((row) => row.mint),
+      { fresh: true },
+    );
+    const { getCachedToken } = await import("../feed");
+    const live = new Map<string, RadarToken>();
+    for (const row of open) {
+      const token = getCachedToken(row.mint)?.token;
+      if (token) live.set(row.mint, token);
+    }
+    await manageOpen(open, live, solUsd, fetched.quotes);
+    g.__radarPaperRepriceAt = Date.now();
+    const stillOpen = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
+    const quotes: PositionQuote[] = stillOpen.map((row) => {
+      const quote = fetched.quotes.get(row.mint);
+      const markedAt = row.last_mark_at ? Date.parse(row.last_mark_at) : NaN;
+      const quoteAgeMs = Number.isFinite(markedAt) ? Date.now() - markedAt : null;
+      return {
+        strategy: row.strategy,
+        mint: row.mint,
+        symbol: row.symbol,
+        quoteAgeMs,
+        source: quote?.source || "last_mark",
+        stale: quoteAgeMs == null || quoteAgeMs > cfg.staleMs,
+      };
+    });
+    noteReprice({
+      intervalMs: Date.now() - t0,
+      latencyMs: fetched.latencyMs,
+      rateLimited: fetched.rateLimited,
+      positions: quotes,
+    });
+    const { publishPaperStream } = await import("./stream");
+    const { getPaperLive } = await import("./report");
+    publishPaperStream(await getPaperLive());
+    await flushPaperTelegram().catch((err) => notePaperError(err));
+  } catch (err) {
+    notePaperError(err);
+  } finally {
+    g.__radarPaperReprice = false;
+  }
+}
+
+export function startPaperLoops(): void {
+  if (g.__radarPaperLoops) return;
+  g.__radarPaperLoops = true;
+  const loop = async () => {
+    const started = Date.now();
+    const previous = g.__radarPaperRepriceStartedAt ?? 0;
+    g.__radarPaperRepriceStartedAt = started;
+    const { currentRepriceMs, noteRepriceInterval } = await import("./telemetry");
+    if (previous > 0) noteRepriceInterval(started - previous);
+    try {
+      await repricePaperPositions();
+    } catch {
+      // Next interval retries.
+    }
+    const target = currentRepriceMs();
+    const wait = Math.max(0, target - (Date.now() - started));
+    setTimeout(() => {
+      void loop();
+    }, wait);
+  };
+  void loop();
+  setInterval(() => {
+    void import("./lease")
+      .then(async ({ heartbeatPaperLease }) => {
+        if (await heartbeatPaperLease()) {
+          const { ensurePaperReset } = await import("./reset");
+          await ensurePaperReset();
+        }
+      })
+      .catch(() => undefined);
+  }, 2_000);
 }
 
 export async function resetPaper(): Promise<void> {

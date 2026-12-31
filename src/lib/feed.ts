@@ -334,6 +334,7 @@ export function startFeedLoop(): void {
     void refreshFeed();
   }, interval);
   startTelegramScanPoller();
+  void import("./paper/engine").then(({ startPaperLoops }) => startPaperLoops()).catch(() => undefined);
 }
 
 export function getFeed(): FeedPayload {

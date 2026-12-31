@@ -66,19 +66,24 @@ export async function fetchLatestProfiles(): Promise<DsProfile[]> {
   });
 }
 
-export async function fetchTokens(mints: string[], opts: { priority?: number; timeoutMs?: number } = {}): Promise<DsPair[]> {
+export async function fetchTokens(
+  mints: string[],
+  opts: { priority?: number; timeoutMs?: number; cacheMs?: number } = {},
+): Promise<DsPair[]> {
   const unique = [...new Set(mints.filter(Boolean))];
   const pairs: DsPair[] = [];
+  const cacheMs = opts.cacheMs ?? 30_000;
   for (const group of chunk(unique, 30)) {
-    const key = `ds:tokens:${group.slice().sort().join(",")}`;
-    const batch = await cached("dexscreener", key, 30_000, async () => {
+    const load = async () => {
       const data = await fetchJson<DsPair[]>(
         "dexscreener",
         `${BASE}/tokens/v1/solana/${group.join(",")}`,
         { items: (v) => (Array.isArray(v) ? v.length : 0), priority: opts.priority, timeoutMs: opts.timeoutMs },
       );
       return Array.isArray(data) ? data : [];
-    });
+    };
+    const key = `ds:tokens:${group.slice().sort().join(",")}`;
+    const batch = cacheMs > 0 ? await cached("dexscreener", key, cacheMs, load) : await load();
     pairs.push(...batch);
   }
   return pairs.filter((p) => p.chainId === "solana");

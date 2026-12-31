@@ -44,6 +44,7 @@ export interface PaperConfig {
   deskHoldMs: number;
   deskMinAgeMs: number;
   deskMaxAgeMs: number;
+  repriceMs: number;
 }
 
 function num(name: string, fallback: number): number {
@@ -108,6 +109,7 @@ export function paperConfig(): PaperConfig {
     deskHoldMs: Math.max(1, num("PAPER_DESK_HOLD_H", 2)) * 3_600_000,
     deskMinAgeMs: num("PAPER_DESK_MIN_AGE_MS", 10 * 60_000),
     deskMaxAgeMs: num("PAPER_DESK_MAX_AGE_MS", 60 * 60_000),
+    repriceMs: Math.max(1_000, num("PAPER_REPRICE_MS", 1_000)),
   };
 }
 

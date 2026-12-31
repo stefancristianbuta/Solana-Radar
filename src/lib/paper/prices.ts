@@ -22,19 +22,35 @@ export async function solUsdPrice(): Promise<number | null> {
   }
 }
 
+export function absurdPaperMultiple(priceUsd: number, entryPriceUsd?: number | null): boolean {
+  if (entryPriceUsd == null || entryPriceUsd <= 0) return false;
+  const multiple = priceUsd / entryPriceUsd;
+  return multiple > 50 || multiple < 1 / 50;
+}
+
 export function sanePaperPrice(
   priceUsd: number | null | undefined,
   liquidityUsd: number | null | undefined,
   entryPriceUsd?: number | null,
 ): number | null {
   if (priceUsd == null || !Number.isFinite(priceUsd) || priceUsd <= 0) return null;
-  const liq = liquidityUsd ?? 0;
-  if (liq < 500) return null;
-  if (entryPriceUsd != null && entryPriceUsd > 0) {
-    const multiple = priceUsd / entryPriceUsd;
-    if ((multiple > 50 || multiple < 1 / 50) && liq < 5_000) return null;
+  if (liquidityUsd == null) {
+    return absurdPaperMultiple(priceUsd, entryPriceUsd) ? null : priceUsd;
   }
+  if (liquidityUsd < 500) return null;
+  if (absurdPaperMultiple(priceUsd, entryPriceUsd) && liquidityUsd < 5_000) return null;
   return priceUsd;
+}
+
+export function fillPaperLiquidity(
+  quoteLiq: number | null | undefined,
+  feedLiq: number | null | undefined,
+  lastLiq: number | null | undefined,
+): number | null {
+  if (quoteLiq != null && Number.isFinite(quoteLiq)) return quoteLiq;
+  if (feedLiq != null && Number.isFinite(feedLiq)) return feedLiq;
+  if (lastLiq != null && Number.isFinite(lastLiq)) return lastLiq;
+  return null;
 }
 
 export function rugCollapsed(token: Pick<RadarToken, "liquidityUsd" | "safety">, entryLiq: number | null): boolean {

@@ -1,19 +1,26 @@
 import { getDb, kvGet, kvSet } from "../db";
 import { log } from "../telemetry/log";
 import { paperConfig } from "./config";
+import { acquirePaperLease, holdsPaperLease } from "./lease";
 import { STRATEGIES } from "./strategies";
 import { resetPaperTelemetry } from "./telemetry";
 
-export const PAPER_RESET_VERSION = "1";
+export const PAPER_RESET_VERSION = 2;
 const VERSION_KEY = "paper_reset_version";
 const AT_KEY = "paper_reset_at";
-const ARCHIVE_KEY = "paper_archive_v1";
+const ARCHIVE_V1 = "paper_archive_v1";
+const ARCHIVE_V2 = "paper_archive_v2";
 
-const KEEP_KEYS = new Set([VERSION_KEY, AT_KEY, ARCHIVE_KEY]);
+const KEEP_KEYS = new Set([VERSION_KEY, AT_KEY, ARCHIVE_V1, ARCHIVE_V2]);
 
 const g = globalThis as typeof globalThis & {
   __radarPaperReset?: Promise<void>;
 };
+
+function resetVersion(raw: string | null): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
 
 async function paperKv(): Promise<Record<string, string>> {
   const db = await getDb();
@@ -24,7 +31,7 @@ async function paperKv(): Promise<Record<string, string>> {
 }
 
 async function archivePaperData(): Promise<void> {
-  if (await kvGet(ARCHIVE_KEY)) return;
+  if (await kvGet(ARCHIVE_V2)) return;
   const db = await getDb();
   const archive = {
     version: PAPER_RESET_VERSION,
@@ -35,7 +42,7 @@ async function archivePaperData(): Promise<void> {
     burnedDevs: await db.all("SELECT * FROM paper_burned_devs"),
     kv: await paperKv(),
   };
-  await kvSet(ARCHIVE_KEY, JSON.stringify(archive));
+  await kvSet(ARCHIVE_V2, JSON.stringify(archive));
 }
 
 async function clearPaperData(): Promise<void> {
@@ -57,10 +64,7 @@ async function clearPaperData(): Promise<void> {
     if (!KEEP_KEYS.has(key)) await kvSet(key, "");
   }
   await resetPaperTelemetry();
-  await kvSet(
-    "paper_control_state",
-    JSON.stringify({ mode: "active", by: "reset", at: now, source: "reset" }),
-  );
+  await kvSet("paper_control_state", JSON.stringify({ mode: "active", by: "reset", at: now, source: "reset_v2" }));
   const runtime = globalThis as typeof globalThis & {
     __radarPaperRuntime?: { openPositions: number; trades: number };
     __radarPaperNotes?: unknown[];
@@ -72,27 +76,33 @@ async function clearPaperData(): Promise<void> {
   runtime.__radarPaperNotes = [];
 }
 
-async function runPaperReset(): Promise<void> {
-  if ((await kvGet(VERSION_KEY)) === PAPER_RESET_VERSION) return;
+async function runPaperReset(): Promise<boolean> {
+  if (resetVersion(await kvGet(VERSION_KEY)) >= PAPER_RESET_VERSION) return true;
+  if (!(await holdsPaperLease()) && !(await acquirePaperLease())) return false;
+  if (!(await holdsPaperLease())) return false;
   await archivePaperData();
   await clearPaperData();
   const at = new Date().toISOString();
   await kvSet(AT_KEY, at);
-  await kvSet(VERSION_KEY, PAPER_RESET_VERSION);
-  log("info", "paper", "reset_v1", { at, version: PAPER_RESET_VERSION });
+  await kvSet(VERSION_KEY, String(PAPER_RESET_VERSION));
+  log("info", "paper", "reset_v2", { at, version: PAPER_RESET_VERSION });
+  return true;
 }
 
 export function ensurePaperReset(): Promise<void> {
   if (!g.__radarPaperReset) {
-    g.__radarPaperReset = runPaperReset().catch((err) => {
-      g.__radarPaperReset = undefined;
-      throw err;
-    });
+    g.__radarPaperReset = runPaperReset()
+      .then((done) => {
+        if (!done) g.__radarPaperReset = undefined;
+      })
+      .catch((err) => {
+        g.__radarPaperReset = undefined;
+        throw err;
+      });
   }
   return g.__radarPaperReset;
 }
 
 export async function paperResetAt(): Promise<string | null> {
-  await ensurePaperReset();
   return (await kvGet(AT_KEY)) || null;
 }

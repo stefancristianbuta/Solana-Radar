@@ -155,6 +155,11 @@ const MIGRATIONS = [
   )`,
   `ALTER TABLE paper_positions ADD COLUMN entry_mcap REAL`,
   `ALTER TABLE paper_positions ADD COLUMN exclude_from_stats INTEGER`,
+  `CREATE TABLE IF NOT EXISTS paper_writer_lease (
+    id INTEGER PRIMARY KEY,
+    holder TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL
+  )`,
 ];
 
 const g = globalThis as typeof globalThis & {
