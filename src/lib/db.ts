@@ -235,11 +235,11 @@ async function openPostgres(url: string): Promise<DbClient> {
     async transaction<T>(work: (tx: DbSession) => Promise<T>): Promise<T> {
       const client = await pool.connect();
       const tx: DbSession = {
-        async all<T>(sql, params = []) {
+        async all<T>(sql: string, params: SqlValue[] = []) {
           const result = await client.query(sql, params);
           return result.rows as T[];
         },
-        async run(sql, params = []) {
+        async run(sql: string, params: SqlValue[] = []) {
           await client.query(sql, params);
         },
       };
@@ -307,11 +307,11 @@ async function openSqlite(): Promise<DbClient> {
     },
     async transaction<T>(work: (tx: DbSession) => Promise<T>): Promise<T> {
       const tx: DbSession = {
-        async all<T>(sql, params = []) {
+        async all<T>(sql: string, params: SqlValue[] = []) {
           const bound = bind(sql, params);
           return db.prepare(bound.converted).all(...bound.ordered) as T[];
         },
-        async run(sql, params = []) {
+        async run(sql: string, params: SqlValue[] = []) {
           const bound = bind(sql, params);
           db.prepare(bound.converted).run(...bound.ordered);
         },
