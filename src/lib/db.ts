@@ -153,6 +153,8 @@ const MIGRATIONS = [
     burned_at TEXT NOT NULL,
     reason TEXT
   )`,
+  `ALTER TABLE paper_positions ADD COLUMN entry_mcap REAL`,
+  `ALTER TABLE paper_positions ADD COLUMN exclude_from_stats INTEGER`,
 ];
 
 const g = globalThis as typeof globalThis & {

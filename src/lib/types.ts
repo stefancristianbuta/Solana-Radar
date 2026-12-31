@@ -247,5 +247,6 @@ export interface HealthPayload {
     lastTickAt: string | null;
     lastError: string | null;
     telemetry?: unknown;
+    control?: { mode: string; by: string | null; at: string | null; source: string | null; envDisabled: boolean };
   };
 }

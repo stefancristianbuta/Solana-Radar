@@ -33,6 +33,8 @@ export interface PaperTelemetrySnapshot {
   stalePositions: number;
   absurdRejected: { sinceBoot: number; allTime: number };
   staleRejected: { sinceBoot: number; allTime: number };
+  staleWriteOffs: { sinceBoot: number; allTime: number };
+  confirmedRugs: { sinceBoot: number; allTime: number };
   dbWriteErrors: { sinceBoot: number; allTime: number };
   telegramOk: { sinceBoot: number; allTime: number };
   telegramFail: { sinceBoot: number; allTime: number };
@@ -47,6 +49,8 @@ interface StoredAllTime {
   books: Record<string, BookCounters>;
   absurdRejected: number;
   staleRejected: number;
+  staleWriteOffs: number;
+  confirmedRugs: number;
   dbWriteErrors: number;
   telegramOk: number;
   telegramFail: number;
@@ -60,6 +64,8 @@ const g = globalThis as typeof globalThis & {
     lastError: string | null;
     absurdBoot: number;
     staleBoot: number;
+    staleWriteOffBoot: number;
+    confirmedRugBoot: number;
     dbBoot: number;
     tgOkBoot: number;
     tgFailBoot: number;
@@ -93,10 +99,12 @@ function emptyState() {
     lastError: null,
     absurdBoot: 0,
     staleBoot: 0,
+    staleWriteOffBoot: 0,
+    confirmedRugBoot: 0,
     dbBoot: 0,
     tgOkBoot: 0,
     tgFailBoot: 0,
-    allTime: { books: storedBooks, absurdRejected: 0, staleRejected: 0, dbWriteErrors: 0, telegramOk: 0, telegramFail: 0 },
+    allTime: { books: storedBooks, absurdRejected: 0, staleRejected: 0, staleWriteOffs: 0, confirmedRugs: 0, dbWriteErrors: 0, telegramOk: 0, telegramFail: 0 },
     books,
     positions: [] as PositionQuote[],
   };
@@ -138,6 +146,8 @@ export async function loadPaperTelemetry(): Promise<void> {
       books: { ...s.allTime.books, ...(parsed.books ?? {}) },
       absurdRejected: parsed.absurdRejected ?? 0,
       staleRejected: parsed.staleRejected ?? 0,
+      staleWriteOffs: parsed.staleWriteOffs ?? 0,
+      confirmedRugs: parsed.confirmedRugs ?? 0,
       dbWriteErrors: parsed.dbWriteErrors ?? 0,
       telegramOk: parsed.telegramOk ?? 0,
       telegramFail: parsed.telegramFail ?? 0,
@@ -194,6 +204,18 @@ export function noteStaleReject(): void {
   const s = state();
   s.staleBoot += 1;
   s.allTime.staleRejected += 1;
+}
+
+export function noteStaleWriteOff(): void {
+  const s = state();
+  s.staleWriteOffBoot = (s.staleWriteOffBoot ?? 0) + 1;
+  s.allTime.staleWriteOffs = (s.allTime.staleWriteOffs ?? 0) + 1;
+}
+
+export function noteConfirmedRug(): void {
+  const s = state();
+  s.confirmedRugBoot = (s.confirmedRugBoot ?? 0) + 1;
+  s.allTime.confirmedRugs = (s.allTime.confirmedRugs ?? 0) + 1;
 }
 
 export function noteDbWriteError(err: unknown): void {
@@ -282,6 +304,8 @@ export function paperTelemetrySnapshot(): PaperTelemetrySnapshot {
     stalePositions: s.positions.filter((row) => row.stale).length,
     absurdRejected: { sinceBoot: s.absurdBoot, allTime: s.allTime.absurdRejected },
     staleRejected: { sinceBoot: s.staleBoot, allTime: s.allTime.staleRejected },
+    staleWriteOffs: { sinceBoot: s.staleWriteOffBoot ?? 0, allTime: s.allTime.staleWriteOffs ?? 0 },
+    confirmedRugs: { sinceBoot: s.confirmedRugBoot ?? 0, allTime: s.allTime.confirmedRugs ?? 0 },
     dbWriteErrors: { sinceBoot: s.dbBoot, allTime: s.allTime.dbWriteErrors },
     telegramOk: { sinceBoot: s.tgOkBoot, allTime: s.allTime.telegramOk },
     telegramFail: { sinceBoot: s.tgFailBoot, allTime: s.allTime.telegramFail },

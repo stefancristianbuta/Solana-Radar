@@ -6,6 +6,7 @@ import type { RadarToken } from "../types";
 import { paperConfig, viennaSessionKey } from "./config";
 import { getExecutor } from "./executor";
 import { rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
+import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
 import { holdMsFor, positionSolFor, rankCandidate, STRATEGIES, strategyRejectReason } from "./strategies";
 import {
   beginPaperTick,
@@ -19,6 +20,8 @@ import {
   notePaperError,
   noteRejection,
   noteStaleReject,
+  noteStaleWriteOff,
+  noteConfirmedRug,
   noteTelegram as noteTelegramStat,
   savePaperTelemetry,
   type PositionQuote,
@@ -282,31 +285,73 @@ async function exitZero(position: PositionRow, solUsd: number, reason: string): 
   await sellPosition(position, position.remaining_qty, 0, 1, solUsd, reason, true);
 }
 
-async function manageOpen(positions: PositionRow[], live: Map<string, RadarToken>, solUsd: number): Promise<void> {
+const quoteFails = new Map<string, { n: number; since: number }>();
+
+function noteQuoteFail(mint: string): { n: number; since: number } {
+  const prev = quoteFails.get(mint) ?? { n: 0, since: Date.now() };
+  const next = { n: prev.n + 1, since: prev.since };
+  quoteFails.set(mint, next);
+  if (quoteFails.size > 80) {
+    const first = quoteFails.keys().next().value;
+    if (first) quoteFails.delete(first);
+  }
+  return next;
+}
+
+async function manageOpen(
+  positions: PositionRow[],
+  live: Map<string, RadarToken>,
+  solUsd: number,
+  fetched: Map<string, PositionQuoteFetch>,
+): Promise<void> {
   const cfg = paperConfig();
   const db = await paperDb();
   for (const position of positions) {
     if (position.status !== "open" || position.remaining_qty <= 0) continue;
     const token = live.get(position.mint);
-    const liq = token?.liquidityUsd ?? null;
-    const markAge = position.last_mark_at ? Date.now() - Date.parse(position.last_mark_at) : Date.now() - Date.parse(position.opened_at);
-    if (!token && markAge > cfg.staleMs) {
-      noteStaleReject();
-      await exitZero(position, solUsd, "stale");
-      continue;
-    }
-    if (token && rugCollapsed(token, position.entry_liq)) {
+    const quote = fetched.get(position.mint);
+    const fresh = Boolean(token) || Boolean(quote && !quote.poolGone && quote.priceUsd);
+    const liq = token?.liquidityUsd ?? quote?.liquidityUsd ?? null;
+    const rawPrice = token?.priceUsd ?? quote?.priceUsd ?? null;
+    if (quote?.poolGone && !token) {
+      noteConfirmedRug();
       await exitZero(position, solUsd, "rug");
       continue;
     }
-    const price = sanePaperPrice(token?.priceUsd, liq, position.entry_price_usd);
+    if (fresh && liq != null && liq < 500) {
+      noteConfirmedRug();
+      await exitZero(position, solUsd, "rug");
+      continue;
+    }
+    if (token && rugCollapsed(token, position.entry_liq) && token.liquidityUsd != null) {
+      noteConfirmedRug();
+      await exitZero(position, solUsd, "rug");
+      continue;
+    }
+    const price = sanePaperPrice(rawPrice, liq, position.entry_price_usd);
     if (price == null) {
-      if (token) {
+      if (fresh && rawPrice != null) {
         noteAbsurd();
         await exitZero(position, solUsd, "absurd_price");
+        continue;
+      }
+      noteStaleReject();
+      const fails = noteQuoteFail(position.mint);
+      const last = position.last_price_usd;
+      if (
+        last != null &&
+        last > 0 &&
+        fails.n >= cfg.quoteFailLimit &&
+        Date.now() - fails.since >= cfg.quoteFailExitMs
+      ) {
+        const haircut = last * (1 - cfg.staleHaircutPct / 100);
+        noteStaleWriteOff();
+        await sellPosition(position, position.remaining_qty, haircut, position.last_liq ?? 500, solUsd, "stale_haircut", true);
+        quoteFails.delete(position.mint);
       }
       continue;
     }
+    quoteFails.delete(position.mint);
     const peak = Math.max(position.peak_price_usd ?? position.entry_price_usd, price);
     const peakLiq = Math.max(position.peak_liq ?? position.entry_liq ?? 0, liq ?? 0);
     const now = new Date().toISOString();
@@ -490,8 +535,8 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
       `INSERT INTO paper_positions (
         id, strategy, mint, symbol, logo_url, opened_at, entry_price_usd, entry_liq, qty_tokens, cost_sol,
         remaining_qty, peak_price_usd, took_profit, last_price_usd, last_liq, last_mark_at, status, pnl_sol,
-        peak_liq, ladder_step, entry_age_ms, creator
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18)`,
+        peak_liq, ladder_step, entry_age_ms, creator, entry_mcap
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19)`,
       [
         id("pos"),
         strategy.id,
@@ -511,6 +556,7 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
         candidate.liquidityUsd,
         candidate.ageMs,
         candidate.creator,
+        candidate.marketCap ?? candidate.fdv,
       ],
     );
     await recordTrade({
@@ -588,10 +634,15 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     const solUsd = await solUsdPrice();
     if (solUsd == null) throw new Error("SOL price unavailable");
     const db = await paperDb();
+    await repairStaleZeroCloses();
     const open = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
     const live = new Map(tokens.map((token) => [token.address, token]));
-    await manageOpen(open, live, solUsd);
-    await maybeBuy(tokens, solUsd);
+    const missing = open.filter((row) => !live.has(row.mint)).map((row) => row.mint);
+    const fetched = await fetchPositionQuotes(missing);
+    await manageOpen(open, live, solUsd, fetched.quotes);
+    const { paperEntriesAllowed, paperIsStopped } = await import("./control");
+    if (await paperIsStopped()) await closeAllPaperPositions(live, solUsd);
+    else if (await paperEntriesAllowed()) await maybeBuy(tokens, solUsd);
     await markDrawdowns(solUsd);
     await maybeDailySummary();
     const counts = await db.all<{ open_n: number; trade_n: number }>(
@@ -605,15 +656,17 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     const cfg = paperConfig();
     const quotes: PositionQuote[] = stillOpen.map((row) => {
       const token = live.get(row.mint);
+      const quote = fetched.quotes.get(row.mint);
       const markedAt = row.last_mark_at ? Date.parse(row.last_mark_at) : NaN;
-      const quoteAgeMs = token && quoteAt ? Math.max(0, Date.now() - Date.parse(quoteAt)) : Number.isFinite(markedAt) ? Date.now() - markedAt : null;
-      const stale = !token || quoteAgeMs == null || quoteAgeMs > cfg.staleMs;
+      const quoted = Boolean(token) || Boolean(quote?.priceUsd);
+      const quoteAgeMs = quoted && quoteAt ? Math.max(0, Date.now() - Date.parse(quoteAt)) : Number.isFinite(markedAt) ? Date.now() - markedAt : null;
+      const stale = !quoted || quoteAgeMs == null || quoteAgeMs > cfg.staleMs;
       return {
         strategy: row.strategy,
         mint: row.mint,
         symbol: row.symbol,
         quoteAgeMs,
-        source: token ? token.fieldSources?.market || token.sources?.[0] || "feed" : "last_mark",
+        source: token ? token.fieldSources?.market || token.sources?.[0] || "feed" : quote?.source || "last_mark",
         stale,
       };
     });
@@ -651,6 +704,47 @@ async function markDrawdowns(solUsd: number): Promise<void> {
     const drawdown = peak > 0 ? (peak - equity) / peak : 0;
     const maxDrawdown = Math.max(Number(account.max_drawdown ?? 0), drawdown);
     await db.run("UPDATE paper_accounts SET peak_equity = $2, max_drawdown = $3 WHERE strategy = $1", [strategy.id, peak, maxDrawdown]);
+  }
+}
+
+async function repairStaleZeroCloses(): Promise<void> {
+  if ((await kvGet("paper_stale_repair_v1")) === "done") return;
+  const db = await paperDb();
+  const rows = await db.all<{ id: string; strategy: string; mint: string; pnl_sol: number | null; cost_sol: number }>(
+    "SELECT id, strategy, mint, pnl_sol, cost_sol FROM paper_positions WHERE status = 'closed' AND exit_reason = 'stale'",
+  );
+  for (const row of rows) {
+    const loss = Number(row.pnl_sol ?? 0);
+    if (loss < 0) {
+      await db.run("UPDATE paper_accounts SET cash_sol = cash_sol + $2, updated_at = $3 WHERE strategy = $1", [
+        row.strategy,
+        -loss,
+        new Date().toISOString(),
+      ]);
+    }
+    await db.run("UPDATE paper_positions SET exit_reason = 'data_error', exclude_from_stats = 1, pnl_sol = 0 WHERE id = $1", [row.id]);
+    await db.run("UPDATE paper_trades SET reason = 'data_error', pnl_sol = 0 WHERE reason = 'stale' AND mint = $1", [row.mint]);
+  }
+  await kvSet("paper_stale_repair_v1", "done");
+}
+
+export async function closeAllPaperPositions(live?: Map<string, RadarToken>, solUsdHint?: number): Promise<void> {
+  const db = await paperDb();
+  const solUsd = solUsdHint ?? (await solUsdPrice());
+  if (solUsd == null) throw new Error("SOL price unavailable");
+  const open = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
+  for (const position of open) {
+    const token = live?.get(position.mint);
+    if (token && rugCollapsed(token, position.entry_liq)) {
+      await exitZero(position, solUsd, "rug");
+      continue;
+    }
+    const price = sanePaperPrice(token?.priceUsd ?? position.last_price_usd, token?.liquidityUsd ?? position.last_liq, position.entry_price_usd);
+    if (price == null) {
+      await exitZero(position, solUsd, "stop_total");
+      continue;
+    }
+    await sellPosition(position, position.remaining_qty, price, token?.liquidityUsd ?? position.last_liq ?? 500, solUsd, "stop_total", true);
   }
 }
 

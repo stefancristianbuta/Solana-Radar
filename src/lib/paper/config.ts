@@ -17,6 +17,9 @@ export interface PaperConfig {
   earlyHoldMs: number;
   survivorHoldMs: number;
   staleMs: number;
+  quoteFailExitMs: number;
+  quoteFailLimit: number;
+  staleHaircutPct: number;
   entryDelayBps: number;
   telegramMaxPerHour: number;
   safeMinScore: number;
@@ -77,6 +80,9 @@ export function paperConfig(): PaperConfig {
     earlyHoldMs: Math.max(1, num("PAPER_EARLY_HOLD_H", 4)) * 3_600_000,
     survivorHoldMs: Math.max(1, num("PAPER_SURVIVOR_HOLD_H", 24)) * 3_600_000,
     staleMs: Math.max(30_000, num("PAPER_STALE_MS", 120_000)),
+    quoteFailExitMs: Math.max(5 * 60_000, num("PAPER_QUOTE_FAIL_EXIT_MS", 30 * 60_000)),
+    quoteFailLimit: Math.max(3, Math.round(num("PAPER_QUOTE_FAIL_LIMIT", 8))),
+    staleHaircutPct: Math.min(50, Math.max(0, num("PAPER_STALE_HAIRCUT_PCT", 5))),
     entryDelayBps: num("PAPER_ENTRY_DELAY_BPS", 40),
     telegramMaxPerHour: Math.max(1, Math.round(num("PAPER_TELEGRAM_MAX_PER_HOUR", 12))),
     safeMinScore: num("PAPER_SAFE_MIN_SCORE", 70),
