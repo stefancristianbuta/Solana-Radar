@@ -45,7 +45,7 @@ function safety(partial: Partial<SafetyReport> = {}): SafetyReport {
   };
 }
 
-function token(partial: Partial<RadarToken> & { safety?: Partial<SafetyReport> } = {}): RadarToken {
+function token(partial: Omit<Partial<RadarToken>, "safety"> & { safety?: Partial<SafetyReport> } = {}): RadarToken {
   const { safety: safetyPartial, ...rest } = partial;
   const holders: TopHolder[] = rest.topHolders ?? [
     { address: "h1", owner: "h1", pct: safetyPartial?.top1HolderPct ?? 8, insider: false },
@@ -88,7 +88,6 @@ function token(partial: Partial<RadarToken> & { safety?: Partial<SafetyReport> }
     gtScore: null,
     pools: [],
     poolAccounts: rest.poolAccounts ?? [],
-    safety: safety(safetyPartial),
     heuristics: {
       label: "heuristic",
       txCountH1: 40,
@@ -120,7 +119,7 @@ function token(partial: Partial<RadarToken> & { safety?: Partial<SafetyReport> }
 
 const GOF_CREATOR = "F7hdPHjqrxrEfHJNPhq9s8jqZd9pHvsSSyg7awFjNF5G";
 
-function rugProfile(partial: Partial<RadarToken> & { safety?: Partial<SafetyReport> }): RadarToken {
+function rugProfile(partial: Omit<Partial<RadarToken>, "safety"> & { safety?: Partial<SafetyReport> }): RadarToken {
   return token({
     launchPlatform: "PumpSwap",
     dexId: "pumpswap",
