@@ -6,7 +6,6 @@ import type { StrategyId } from "./strategies";
 
 export const ANTIRUG_THRESHOLDS = {
   lpLockedMinPct: 80,
-  insiderGraphMin: 100,
   devHoldMaxPct: 10,
   top10MaxPct: 45,
   deskTop10MaxPct: 40,
@@ -44,10 +43,32 @@ export function isPumpFunCoin(token: Pick<RadarToken, "launchPlatform" | "addres
   return platform === "pump.fun" || token.address.toLowerCase().endsWith("pump");
 }
 
+export function cloneRadarToken(token: RadarToken): RadarToken {
+  return {
+    ...token,
+    topHolders: (token.topHolders ?? []).map((holder) => ({ ...holder })),
+    sources: [...(token.sources ?? [])],
+    badges: (token.badges ?? []).map((badge) => ({ ...badge })),
+    tags: (token.tags ?? []).map((tag) => ({ ...tag })),
+    fieldSources: { ...token.fieldSources },
+    safety: {
+      ...token.safety,
+      sources: [...(token.safety.sources ?? [])],
+      risks: (token.safety.risks ?? []).map((risk) => ({ ...risk })),
+      creatorFlags: [...(token.safety.creatorFlags ?? [])],
+      unsafeReasons: [...(token.safety.unsafeReasons ?? [])],
+    },
+  };
+}
+
 export function hydrateFromSafetyCache(token: RadarToken): RadarToken {
   const snap = getFullSafety(token.address);
   if (snap) applyFullSafety(token, snap);
   return token;
+}
+
+export function copyWithSafetyCache(token: RadarToken): RadarToken {
+  return hydrateFromSafetyCache(cloneRadarToken(token));
 }
 
 export function applyFreshSnap(token: RadarToken, snap: RugFreshSnap): RadarToken {
@@ -83,8 +104,7 @@ export function hasRugcheckDanger(token: RadarToken): boolean {
   return (token.safety.risks ?? []).some((risk) => {
     const text = `${risk.name} ${risk.description ?? ""}`;
     if (!DANGER_RISK.test(text)) return false;
-    const level = (risk.level || "").toLowerCase();
-    return level === "danger" || level === "warn" || level === "";
+    return (risk.level || "").toLowerCase() === "danger";
   });
 }
 
@@ -109,7 +129,6 @@ export function antiRugRejectReason(id: StrategyId, token: RadarToken, burned?: 
     const lp = token.safety.lpLockedPct;
     if (lp == null || lp < ANTIRUG_THRESHOLDS.lpLockedMinPct) return "lp_unlocked";
   }
-  if ((token.safety.graphInsidersDetected ?? 0) >= ANTIRUG_THRESHOLDS.insiderGraphMin) return "insider_graph";
   if (token.safety.creatorBalancePct != null && token.safety.creatorBalancePct > ANTIRUG_THRESHOLDS.devHoldMaxPct) {
     return "dev_hold";
   }
@@ -138,26 +157,26 @@ export async function preEntryAntiRugCheck(
   token: RadarToken,
   id: StrategyId,
   burned?: Set<string>,
-): Promise<string | null> {
-  if (id === "baseline") return null;
-  hydrateFromSafetyCache(token);
-  const snap = await fetchReportFresh(token.address, { priority: 12, timeoutMs: 8_000 });
-  if (!snap) return "missing_rug_report";
-  applyFreshSnap(token, snap);
+): Promise<{ reason: string | null; view: RadarToken }> {
+  const view = copyWithSafetyCache(token);
+  if (id === "baseline") return { reason: null, view };
+  const snap = await fetchReportFresh(view.address, { priority: 12, timeoutMs: 8_000 });
+  if (!snap) return { reason: "missing_rug_report", view };
+  applyFreshSnap(view, snap);
   try {
-    const fetched = await fetchPositionQuotes([token.address], { fresh: true });
-    const quote = fetched.quotes.get(token.address);
-    if (quote?.liquidityUsd != null) token.liquidityUsd = quote.liquidityUsd;
-    if (quote?.marketCap != null) token.marketCap = quote.marketCap;
-    if (quote?.priceUsd != null) token.priceUsd = quote.priceUsd;
+    const fetched = await fetchPositionQuotes([view.address], { fresh: true });
+    const quote = fetched.quotes.get(view.address);
+    if (quote?.liquidityUsd != null) view.liquidityUsd = quote.liquidityUsd;
+    if (quote?.marketCap != null) view.marketCap = quote.marketCap;
+    if (quote?.priceUsd != null) view.priceUsd = quote.priceUsd;
   } catch {
     // Keep the candidate's last known liquidity if the quote refresh fails.
   }
   if (id === "desk") {
-    const missing = deskFailClosedReason(token);
-    if (missing) return missing;
+    const missing = deskFailClosedReason(view);
+    if (missing) return { reason: missing, view };
   }
-  return antiRugRejectReason(id, token, burned);
+  return { reason: antiRugRejectReason(id, view, burned), view };
 }
 
 export function noteProtectiveSample(positionId: string, price: number, liq: number | null, now = Date.now()): void {

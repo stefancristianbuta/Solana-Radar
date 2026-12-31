@@ -99,6 +99,7 @@ export interface PaperStrategyView {
   rejections: Record<string, number>;
   unavailable: Record<string, number>;
   exits: Record<string, number>;
+  insiderGraph: { samples: number; max: number; last: number | null };
   statsBefore: { closed: number; realizedPnlSol: number; winRate: number | null };
   statsAfter: { closed: number; realizedPnlSol: number; winRate: number | null };
 }
@@ -269,6 +270,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       rejections: bookTel?.lastTick.rejections ?? {},
       unavailable: bookTel?.lastTick.unavailable ?? {},
       exits: bookTel?.lastTick.exits ?? {},
+      insiderGraph: bookTel?.lastTick.insiderGraph ?? { samples: 0, max: 0, last: null },
       statsBefore,
       statsAfter,
     });

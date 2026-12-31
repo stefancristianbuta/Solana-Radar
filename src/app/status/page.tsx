@@ -162,7 +162,7 @@ function PaperTelemetry({ data }: { data: unknown }) {
     degradedReasons: string[];
     status: string;
     positions: { strategy: string; symbol: string | null; mint: string; quoteAgeMs: number | null; source: string; stale: boolean }[];
-    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number>; unavailable?: Record<string, number> }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; allTime?: { rejections: Record<string, number>; exits: Record<string, number> }; whyNoTrades: string | null }>;
+    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number>; unavailable?: Record<string, number>; insiderGraph?: { samples: number; max: number; last: number | null } }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; allTime?: { rejections: Record<string, number>; exits: Record<string, number>; insiderGraph?: { samples: number; max: number; last: number | null } }; whyNoTrades: string | null }>;
     strategyVersion?: string | null;
     reprice?: { targetMs: number; actualMs: number; latencyMs: number | null; rateLimited: number; dexCallsLastMinute: number };
   };
@@ -196,6 +196,12 @@ function PaperTelemetry({ data }: { data: unknown }) {
             {Object.entries(stats.lastTick.unavailable ?? {})
               .map(([field, count]) => `${field} ${count}`)
               .join(" · ") || "none"}
+          </div>
+          <div className="mt-1 text-white/45">
+            Insider graph:{" "}
+            {stats.lastTick.insiderGraph?.samples
+              ? `${stats.lastTick.insiderGraph.samples} samples · max ${stats.lastTick.insiderGraph.max} · last ${stats.lastTick.insiderGraph.last ?? "—"}`
+              : "none"}
           </div>
           <div className="mt-1 text-white/45">
             Rejected:{" "}

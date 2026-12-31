@@ -3,12 +3,19 @@ import { dexCallsLastMinute, dexscreenerPausedMs } from "../limiter";
 import { paperConfig } from "./config";
 import { STRATEGIES, type StrategyId } from "./strategies";
 
+export interface InsiderGraphTelemetry {
+  samples: number;
+  max: number;
+  last: number | null;
+}
+
 export interface BookCounters {
   candidates: number;
   entries: number;
   rejections: Record<string, number>;
   exits: Record<string, number>;
   unavailable: Record<string, number>;
+  insiderGraph: InsiderGraphTelemetry;
 }
 
 export interface PositionQuote {
@@ -93,8 +100,18 @@ const g = globalThis as typeof globalThis & {
   };
 };
 
+function emptyInsiderGraph(): InsiderGraphTelemetry {
+  return { samples: 0, max: 0, last: null };
+}
+
 function emptyBook(): BookCounters {
-  return { candidates: 0, entries: 0, rejections: {}, exits: {}, unavailable: {} };
+  return { candidates: 0, entries: 0, rejections: {}, exits: {}, unavailable: {}, insiderGraph: emptyInsiderGraph() };
+}
+
+function normalizeInsiderGraph(raw: unknown): InsiderGraphTelemetry {
+  const row = raw && typeof raw === "object" ? (raw as Partial<InsiderGraphTelemetry>) : {};
+  const last = row.last == null ? null : asCount(row.last);
+  return { samples: asCount(row.samples), max: asCount(row.max), last };
 }
 
 function emptyStored(): StoredAllTime {
@@ -135,6 +152,7 @@ export function normalizeBookCounters(raw: unknown): BookCounters {
     rejections: copyCounts(row.rejections),
     exits: copyCounts(row.exits),
     unavailable: copyCounts(row.unavailable),
+    insiderGraph: normalizeInsiderGraph(row.insiderGraph),
   };
 }
 
@@ -162,6 +180,7 @@ function ensureBook(book: BookCounters): BookCounters {
   if (!book.rejections) book.rejections = {};
   if (!book.exits) book.exits = {};
   if (!book.unavailable) book.unavailable = {};
+  if (!book.insiderGraph) book.insiderGraph = emptyInsiderGraph();
   return book;
 }
 
@@ -219,6 +238,9 @@ function addBook(target: BookCounters, source: BookCounters) {
   dest.entries += src.entries;
   for (const [key, value] of Object.entries(src.rejections)) dest.rejections = bump(dest.rejections, key, value);
   for (const [key, value] of Object.entries(src.unavailable)) dest.unavailable = bump(dest.unavailable, key, value);
+  dest.insiderGraph.samples += src.insiderGraph.samples;
+  dest.insiderGraph.max = Math.max(dest.insiderGraph.max, src.insiderGraph.max);
+  if (src.insiderGraph.last != null) dest.insiderGraph.last = src.insiderGraph.last;
 }
 
 export function safePaperError(err: unknown): string {
@@ -299,6 +321,16 @@ export function noteRejection(strategy: StrategyId, reason: string): void {
   const book = state().books[strategy];
   if (!book) return;
   book.lastTick.rejections = bump(book.lastTick.rejections, reason);
+}
+
+export function noteInsiderGraph(strategy: StrategyId, value: number | null | undefined): void {
+  if (value == null || !Number.isFinite(value)) return;
+  const book = state().books[strategy];
+  if (!book) return;
+  const tick = ensureBook(book.lastTick).insiderGraph;
+  tick.samples += 1;
+  tick.max = Math.max(tick.max, value);
+  tick.last = value;
 }
 
 export function noteUnavailable(strategy: StrategyId, field: string): void {

@@ -9,7 +9,7 @@ import { absurdPaperMultiple, fillPaperLiquidity, rugCollapsed, sanePaperPrice, 
 import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
 import {
   clearProtectiveBuffer,
-  hydrateFromSafetyCache,
+  copyWithSafetyCache,
   noteProtectiveSample,
   preEntryAntiRugCheck,
   protectiveExitReason,
@@ -25,6 +25,7 @@ import {
   noteEntry,
   noteExit,
   notePaperError,
+  noteInsiderGraph,
   noteRejection,
   noteStaleReject,
   noteUnavailable,
@@ -533,10 +534,11 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
         noteRejection(strategy.id, "already_traded");
         continue;
       }
-      hydrateFromSafetyCache(token);
+      const checked = strategy.id === "baseline" ? token : copyWithSafetyCache(token);
+      noteInsiderGraph(strategy.id, checked.safety.graphInsidersDetected);
       const reason = strategyRejectReason(strategy.id, token, cfg, burned);
       if (strategy.id === "desk") {
-        for (const field of deskUnavailableFields(token)) noteUnavailable(strategy.id, field);
+        for (const field of deskUnavailableFields(checked)) noteUnavailable(strategy.id, field);
       }
       if (reason) {
         noteRejection(strategy.id, reason);
@@ -564,20 +566,23 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
     const cashNow = (await db.all<AccountRow>("SELECT strategy, cash_sol, starting_sol FROM paper_accounts WHERE strategy = $1", [strategy.id]))[0];
     if (!cashNow || cashNow.cash_sol < size) break;
     if (candidate.priceUsd == null) continue;
+    let fillToken = candidate;
     if (strategy.id !== "baseline") {
-      const freshReason = await preEntryAntiRugCheck(candidate, strategy.id, burned);
-      if (freshReason) {
-        noteRejection(strategy.id, freshReason);
+      const fresh = await preEntryAntiRugCheck(candidate, strategy.id, burned);
+      noteInsiderGraph(strategy.id, fresh.view.safety.graphInsidersDetected);
+      if (fresh.reason) {
+        noteRejection(strategy.id, fresh.reason);
         continue;
       }
+      fillToken = fresh.view;
     }
-    const price = sanePaperPrice(candidate.priceUsd, candidate.liquidityUsd);
+    const price = sanePaperPrice(fillToken.priceUsd, fillToken.liquidityUsd);
     if (price == null) continue;
     const fill = getExecutor().fill({
       side: "buy",
       mint: candidate.address,
       priceUsd: price,
-      liquidityUsd: candidate.liquidityUsd ?? 500,
+      liquidityUsd: fillToken.liquidityUsd ?? 500,
       solAmount: size,
       solUsd,
       feeBpsOverride: cfg.feeBpsOverride,
@@ -594,8 +599,8 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
       `INSERT INTO paper_positions (
         id, strategy, mint, symbol, logo_url, opened_at, entry_price_usd, entry_liq, qty_tokens, cost_sol,
         remaining_qty, peak_price_usd, took_profit, last_price_usd, last_liq, last_mark_at, status, pnl_sol,
-        peak_liq, ladder_step, entry_age_ms, creator, entry_mcap, strategy_version
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19,$20)`,
+        peak_liq, ladder_step, entry_age_ms, creator, entry_mcap, strategy_version, graph_insiders_detected
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19,$20,$21)`,
       [
         id("pos"),
         strategy.id,
@@ -604,19 +609,20 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
         candidate.logoUrl,
         opened,
         fill.priceUsd,
-        candidate.liquidityUsd,
+        fillToken.liquidityUsd,
         fill.tokenAmount,
         size,
         fill.tokenAmount,
         fill.priceUsd,
         price,
-        candidate.liquidityUsd,
+        fillToken.liquidityUsd,
         opened,
-        candidate.liquidityUsd,
+        fillToken.liquidityUsd,
         candidate.ageMs,
         candidate.creator,
-        candidate.marketCap ?? candidate.fdv,
+        fillToken.marketCap ?? fillToken.fdv,
         strategyVersion,
+        fillToken.safety.graphInsidersDetected,
       ],
     );
     await recordTrade({

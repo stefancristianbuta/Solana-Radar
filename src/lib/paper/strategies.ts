@@ -1,6 +1,6 @@
 import { isEarlyCoin } from "../history";
 import type { RadarToken, WindowStats } from "../types";
-import { antiRugRejectReason, deskFailClosedReason, hydrateFromSafetyCache, isPumpFunCoin, top10Of } from "./antirug";
+import { antiRugRejectReason, copyWithSafetyCache, deskFailClosedReason, isPumpFunCoin, top10Of } from "./antirug";
 import type { PaperConfig } from "./config";
 
 export type StrategyId = "baseline" | "safe" | "safe_65" | "momentum" | "survivor" | "organic" | "desk";
@@ -88,65 +88,65 @@ export function momentumConfirmed(token: RadarToken, cfg: PaperConfig): boolean 
 }
 
 export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: PaperConfig, burned?: Set<string>): string | null {
-  const liq = token.liquidityUsd ?? 0;
-  if (token.priceUsd == null || token.priceUsd <= 0) return "missing_data";
-  if (token.liquidityUsd == null) return "missing_data";
+  const subject = id === "baseline" ? token : copyWithSafetyCache(token);
+  const liq = subject.liquidityUsd ?? 0;
+  if (subject.priceUsd == null || subject.priceUsd <= 0) return "missing_data";
+  if (subject.liquidityUsd == null) return "missing_data";
   if (liq < 500) return "liquidity";
-  if (token.ageMs == null) return "missing_data";
-  if (!isEarlyCoin(token)) return "too_old";
-  if (!token.safety.sources.includes("rugcheck")) return id === "desk" ? "missing_rug_report" : "missing_data";
-  if (token.safety.mintAuthorityRevoked == null || token.safety.freezeAuthorityRevoked == null) return "missing_data";
-  const hard = hardPaperFlags(token);
+  if (subject.ageMs == null) return "missing_data";
+  if (!isEarlyCoin(subject)) return "too_old";
+  if (!subject.safety.sources.includes("rugcheck")) return id === "desk" ? "missing_rug_report" : "missing_data";
+  if (subject.safety.mintAuthorityRevoked == null || subject.safety.freezeAuthorityRevoked == null) return "missing_data";
+  const hard = hardPaperFlags(subject);
   if (hard.some((flag) => flag === "LP pulled" || flag === "Zero or dead liquidity")) return "liquidity";
   if (hard.length) return "risk";
 
   if (id === "baseline") return null;
 
-  hydrateFromSafetyCache(token);
-  const anti = antiRugRejectReason(id, token, burned);
+  const anti = antiRugRejectReason(id, subject, burned);
   if (anti) return anti;
 
-  if (id === "desk") return deskRejectReason(token, cfg, burned);
+  if (id === "desk") return deskRejectReason(subject, cfg, burned);
 
   if (id === "safe" || id === "safe_65") {
     const minScore = id === "safe_65" ? cfg.safe65MinScore : cfg.safeMinScore;
-    if (token.score < minScore) return "score_too_low";
-    if (token.rugRisk !== "low" && token.rugRisk !== "med") return "risk";
+    if (subject.score < minScore) return "score_too_low";
+    if (subject.rugRisk !== "low" && subject.rugRisk !== "med") return "risk";
     if (liq < cfg.safeMinLiq) return "liquidity";
-    const top10 = token.safety.top10HolderPct;
+    const top10 = subject.safety.top10HolderPct;
     if (top10 == null || top10 >= cfg.safeMaxTop10) return "top10";
-    if (token.ageMs != null && token.ageMs > cfg.maxAgeMs) return "too_old";
+    if (subject.ageMs != null && subject.ageMs > cfg.maxAgeMs) return "too_old";
     return null;
   }
 
   if (id === "momentum") {
-    if (token.score < cfg.momentumMinScore) return "score_too_low";
-    if (token.ageMs == null) return "no_momentum_data";
-    if (token.ageMs < cfg.momentumMinAgeMs) return "too_young";
-    if (token.ageMs > cfg.maxAgeMs) return "too_old";
-    const m5 = token.windows.m5;
-    const h1 = token.windows.h1;
+    if (subject.score < cfg.momentumMinScore) return "score_too_low";
+    if (subject.ageMs == null) return "no_momentum_data";
+    if (subject.ageMs < cfg.momentumMinAgeMs) return "too_young";
+    if (subject.ageMs > cfg.maxAgeMs) return "too_old";
+    const m5 = subject.windows.m5;
+    const h1 = subject.windows.h1;
     const window = m5.buys + m5.sells >= 4 ? m5 : h1;
     const trades = (window.buys ?? 0) + (window.sells ?? 0);
-    const mcap = mcapOf(token);
+    const mcap = mcapOf(subject);
     if (trades <= 0 || mcap <= 0 || h1.volumeUsd <= 0) return "no_momentum_data";
-    if (!momentumConfirmed(token, cfg)) return "momentum_below_threshold";
+    if (!momentumConfirmed(subject, cfg)) return "momentum_below_threshold";
     return null;
   }
 
   if (id === "survivor") {
-    if (token.ageMs == null || token.ageMs < cfg.survivorMinAgeMs) return "too_young";
-    if (token.score < cfg.survivorMinScore) return "score_too_low";
+    if (subject.ageMs == null || subject.ageMs < cfg.survivorMinAgeMs) return "too_young";
+    if (subject.score < cfg.survivorMinScore) return "score_too_low";
     if (liq < cfg.survivorMinLiq) return "liquidity";
-    const stillTrading = (token.windows.h1.volumeUsd ?? 0) > 0 || (token.windows.m5.buys + token.windows.m5.sells) > 0;
+    const stillTrading = (subject.windows.h1.volumeUsd ?? 0) > 0 || (subject.windows.m5.buys + subject.windows.m5.sells) > 0;
     if (!stillTrading) return "no_momentum_data";
     return null;
   }
 
-  if (token.rugRisk === "high") return "risk";
-  if (!token.heuristics.realTraderLike || token.heuristics.botLike || token.heuristics.washLike) return "risk";
+  if (subject.rugRisk === "high") return "risk";
+  if (!subject.heuristics.realTraderLike || subject.heuristics.botLike || subject.heuristics.washLike) return "risk";
   if (liq < 8_000) return "liquidity";
-  if (token.ageMs != null && token.ageMs > cfg.maxAgeMs) return "too_old";
+  if (subject.ageMs != null && subject.ageMs > cfg.maxAgeMs) return "too_old";
   return null;
 }
 
@@ -164,29 +164,29 @@ export function deskUnavailableFields(token: RadarToken): string[] {
 }
 
 export function deskRejectReason(token: RadarToken, cfg: PaperConfig, burned?: Set<string>): string | null {
-  if (!isPumpFunCoin(token)) return "not_pump";
-  if (token.priceUsd == null || token.liquidityUsd == null || token.ageMs == null) return "missing_data";
-  hydrateFromSafetyCache(token);
-  const missing = deskFailClosedReason(token);
+  const subject = copyWithSafetyCache(token);
+  if (!isPumpFunCoin(subject)) return "not_pump";
+  if (subject.priceUsd == null || subject.liquidityUsd == null || subject.ageMs == null) return "missing_data";
+  const missing = deskFailClosedReason(subject);
   if (missing) return missing;
-  if (token.ageMs < cfg.deskMinAgeMs) return "too_young";
-  if (token.ageMs > cfg.deskMaxAgeMs) return "too_old";
-  if (token.creator && burned?.has(token.creator)) return "burned_dev";
-  if (token.safety.rugged) return "risk";
-  if (token.safety.mintAuthorityRevoked == null || token.safety.freezeAuthorityRevoked == null) return "missing_data";
-  if (token.safety.mintAuthorityRevoked === false || token.safety.freezeAuthorityRevoked === false) return "risk";
-  if ((token.safety.risks ?? []).some((risk) => /honeypot/i.test(`${risk.name} ${risk.description ?? ""}`))) return "risk";
-  if ((token.safety.risks ?? []).some((risk) => /rug/i.test(`${risk.name} ${risk.description ?? ""}`) && /creator|dev|history/i.test(`${risk.name} ${risk.description ?? ""}`))) {
+  if (subject.ageMs < cfg.deskMinAgeMs) return "too_young";
+  if (subject.ageMs > cfg.deskMaxAgeMs) return "too_old";
+  if (subject.creator && burned?.has(subject.creator)) return "burned_dev";
+  if (subject.safety.rugged) return "risk";
+  if (subject.safety.mintAuthorityRevoked == null || subject.safety.freezeAuthorityRevoked == null) return "missing_data";
+  if (subject.safety.mintAuthorityRevoked === false || subject.safety.freezeAuthorityRevoked === false) return "risk";
+  if ((subject.safety.risks ?? []).some((risk) => /honeypot/i.test(`${risk.name} ${risk.description ?? ""}`))) return "risk";
+  if ((subject.safety.risks ?? []).some((risk) => /rug/i.test(`${risk.name} ${risk.description ?? ""}`) && /creator|dev|history/i.test(`${risk.name} ${risk.description ?? ""}`))) {
     return "risk";
   }
-  const badges = new Set((token.badges ?? []).map((badge) => badge.id));
-  if (badges.has("dev-history") || token.safety.creatorFlags.some((flag) => /mint/i.test(flag))) return "risk";
-  const holders = token.holdersCount ?? token.safety.totalHolders;
+  const badges = new Set((subject.badges ?? []).map((badge) => badge.id));
+  if (badges.has("dev-history") || subject.safety.creatorFlags.some((flag) => /mint/i.test(flag))) return "risk";
+  const holders = subject.holdersCount ?? subject.safety.totalHolders;
   if (holders != null && holders < 50) return "risk";
-  if (token.safety.creatorBalancePct != null && token.safety.creatorBalancePct > 10) return "dev_hold";
-  const insiderPct = (token.topHolders ?? []).filter((holder) => holder.insider).reduce((sum, holder) => sum + holder.pct, 0);
+  if (subject.safety.creatorBalancePct != null && subject.safety.creatorBalancePct > 10) return "dev_hold";
+  const insiderPct = (subject.topHolders ?? []).filter((holder) => holder.insider).reduce((sum, holder) => sum + holder.pct, 0);
   if (insiderPct >= 20) return "risk";
-  const top10 = top10ExcludingCurve(token) ?? top10Of(token);
+  const top10 = top10ExcludingCurve(subject) ?? top10Of(subject);
   if (top10 != null && top10 > 40) return "top_holder_concentration";
   return null;
 }

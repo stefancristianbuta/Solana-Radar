@@ -162,6 +162,7 @@ const MIGRATIONS = [
   )`,
   `ALTER TABLE paper_positions ADD COLUMN strategy_version TEXT`,
   `ALTER TABLE paper_trades ADD COLUMN strategy_version TEXT`,
+  `ALTER TABLE paper_positions ADD COLUMN graph_insiders_detected REAL`,
 ];
 
 const g = globalThis as typeof globalThis & {

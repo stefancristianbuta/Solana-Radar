@@ -272,7 +272,7 @@ test("individual anti-rug reasons match the forensic thresholds", () => {
     ),
     "lp_unlocked",
   );
-  assert.equal(antiRugRejectReason("safe", token({ safety: { graphInsidersDetected: 100 } })), "insider_graph");
+  assert.equal(antiRugRejectReason("safe", token({ safety: { graphInsidersDetected: 100 } })), null);
   assert.equal(antiRugRejectReason("safe", token({ safety: { creatorBalancePct: 10.1 } })), "dev_hold");
   assert.equal(antiRugRejectReason("safe", token({ safety: { top10HolderPct: 45.1, top1HolderPct: 10 } })), "top_holder_concentration");
   assert.equal(antiRugRejectReason("desk", token({ safety: { top10HolderPct: 40.1, top1HolderPct: 10 } })), "top_holder_concentration");
@@ -315,6 +315,81 @@ test("Desk falls back to raw top10 when graduation is unknown", () => {
     safety: { top10HolderPct: 41, top1HolderPct: 12 },
   });
   assert.equal(deskRejectReason(coin, cfg), "top_holder_concentration");
+});
+
+test("AINN-like and 2027-like healthy insider graphs pass non-Baseline books", () => {
+  const cfg = paperConfig();
+  const ainn = token({
+    symbol: "AINN",
+    safety: {
+      graphInsidersDetected: 335,
+      jupiterSus: false,
+      lpLockedPct: 100,
+      top10HolderPct: 22,
+      top1HolderPct: 8,
+      creatorBalancePct: 1,
+    },
+  });
+  const like2027 = token({
+    symbol: "2027",
+    address: "Like2027Mint111111111111111111111111pump",
+    safety: {
+      graphInsidersDetected: 2656,
+      jupiterSus: false,
+      lpLockedPct: 100,
+      top10HolderPct: 24,
+      top1HolderPct: 9,
+      creatorBalancePct: 2,
+    },
+  });
+  for (const coin of [ainn, like2027]) {
+    assert.equal(antiRugRejectReason("safe", coin), null, coin.symbol);
+    assert.equal(antiRugRejectReason("organic", coin), null, coin.symbol);
+    assert.equal(antiRugRejectReason("momentum", coin), null, coin.symbol);
+    assert.equal(antiRugRejectReason("survivor", coin), null, coin.symbol);
+    assert.equal(antiRugRejectReason("desk", coin), null, coin.symbol);
+    assert.equal(strategyRejectReason("safe", coin, cfg), null, coin.symbol);
+    assert.equal(strategyRejectReason("organic", coin, cfg), null, coin.symbol);
+  }
+});
+
+test("a warn-only Low Liquidity risk does not reject", () => {
+  assert.equal(
+    antiRugRejectReason("safe", token({ safety: { risks: [{ name: "Low Liquidity", level: "warn" }] } })),
+    null,
+  );
+  assert.equal(
+    antiRugRejectReason("safe", token({ safety: { risks: [{ name: "Low Liquidity", level: "danger" }] } })),
+    "rugcheck_danger",
+  );
+});
+
+test("Baseline decision and token stay identical with a populated safety cache", async () => {
+  const { rememberFullReport } = await import("../safetyCache");
+  const cfg = paperConfig();
+  const coin = token({
+    address: "BaselineCacheMint11111111111111111111pump",
+    safety: { rugged: false, lpLockedPct: 100, sources: ["rugcheck", "jupiter"] },
+  });
+  const before = JSON.stringify(coin);
+  const withoutCache = strategyRejectReason("baseline", coin, cfg);
+  rememberFullReport(coin.address, {
+    mint: coin.address,
+    rugged: true,
+    creator: "CachedCreator111111111111111111111111111",
+    totalHolders: 9,
+    mintAuthority: null,
+    freezeAuthority: null,
+    markets: [{ lp: { lpLockedPct: 0 } }],
+    topHolders: [{ address: "x", owner: "x", pct: 90 }],
+    risks: [{ name: "Low Liquidity", level: "danger" }],
+  });
+  const withCache = strategyRejectReason("baseline", coin, cfg);
+  assert.equal(withoutCache, withCache);
+  assert.equal(JSON.stringify(coin), before);
+  assert.equal(coin.safety.rugged, false);
+  assert.equal(coin.safety.lpLockedPct, 100);
+  assert.deepEqual(coin.safety.sources, ["rugcheck", "jupiter"]);
 });
 
 test("flash crash and fast liquidity drain fire inside a 10-30s window", () => {
