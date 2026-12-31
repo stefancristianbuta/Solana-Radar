@@ -5,13 +5,14 @@ import { acquirePaperLease, holdsPaperLease } from "./lease";
 import { STRATEGIES } from "./strategies";
 import { resetPaperTelemetry } from "./telemetry";
 
-export const PAPER_RESET_VERSION = 2;
+export const PAPER_RESET_VERSION = 3;
 const VERSION_KEY = "paper_reset_version";
 const AT_KEY = "paper_reset_at";
 const ARCHIVE_V1 = "paper_archive_v1";
 const ARCHIVE_V2 = "paper_archive_v2";
+const ARCHIVE_V3 = "paper_archive_v3";
 
-const KEEP_KEYS = new Set([VERSION_KEY, AT_KEY, ARCHIVE_V1, ARCHIVE_V2]);
+const KEEP_KEYS = new Set([VERSION_KEY, AT_KEY, ARCHIVE_V1, ARCHIVE_V2, ARCHIVE_V3, "paper_control_state"]);
 
 const g = globalThis as typeof globalThis & {
   __radarPaperReset?: Promise<void>;
@@ -31,7 +32,7 @@ async function paperKv(): Promise<Record<string, string>> {
 }
 
 async function archivePaperData(): Promise<void> {
-  if (await kvGet(ARCHIVE_V2)) return;
+  if (await kvGet(ARCHIVE_V3)) return;
   const db = await getDb();
   const archive = {
     version: PAPER_RESET_VERSION,
@@ -42,7 +43,7 @@ async function archivePaperData(): Promise<void> {
     burnedDevs: await db.all("SELECT * FROM paper_burned_devs"),
     kv: await paperKv(),
   };
-  await kvSet(ARCHIVE_V2, JSON.stringify(archive));
+  await kvSet(ARCHIVE_V3, JSON.stringify(archive));
 }
 
 async function clearPaperData(): Promise<void> {
@@ -64,7 +65,6 @@ async function clearPaperData(): Promise<void> {
     if (!KEEP_KEYS.has(key)) await kvSet(key, "");
   }
   await resetPaperTelemetry();
-  await kvSet("paper_control_state", JSON.stringify({ mode: "active", by: "reset", at: now, source: "reset_v2" }));
   const runtime = globalThis as typeof globalThis & {
     __radarPaperRuntime?: { openPositions: number; trades: number };
     __radarPaperNotes?: unknown[];
@@ -85,7 +85,7 @@ async function runPaperReset(): Promise<boolean> {
   const at = new Date().toISOString();
   await kvSet(AT_KEY, at);
   await kvSet(VERSION_KEY, String(PAPER_RESET_VERSION));
-  log("info", "paper", "reset_v2", { at, version: PAPER_RESET_VERSION });
+  log("info", "paper", "reset_v3", { at, version: PAPER_RESET_VERSION });
   return true;
 }
 

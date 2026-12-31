@@ -58,15 +58,15 @@ test("one-time paper reset archives old books and leaves radar data alone", asyn
   assert.equal(await kvGet("alert_keep"), "yes");
 
   const control = JSON.parse((await kvGet("paper_control_state")) || "null") as { mode: string };
-  assert.equal(control.mode, "active");
-  assert.equal(await kvGet("paper_reset_version"), "2");
+  assert.equal(control.mode, "stopped");
+  assert.equal(await kvGet("paper_reset_version"), "3");
   const telemetry = JSON.parse((await kvGet("paper_telemetry_v1")) || "null") as { absurdRejected: number; books: { baseline: { entries: number } } };
   assert.equal(telemetry.absurdRejected, 0);
   assert.equal(telemetry.books.baseline.entries, 0);
   const resetAt = await kvGet("paper_reset_at");
   assert.ok(resetAt);
 
-  const archive = JSON.parse((await kvGet("paper_archive_v2")) || "null") as {
+  const archive = JSON.parse((await kvGet("paper_archive_v3")) || "null") as {
     positions: { id: string }[];
     trades: { id: string }[];
     burnedDevs: { wallet: string }[];

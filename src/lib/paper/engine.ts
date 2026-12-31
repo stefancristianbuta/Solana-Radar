@@ -791,16 +791,18 @@ export async function repricePaperPositions(): Promise<void> {
     }
     const solUsd = await solUsdPrice();
     if (solUsd == null) return;
-    const fetched = await fetchPositionQuotes(
-      open.map((row) => row.mint),
-      { fresh: true },
-    );
     const { getCachedToken } = await import("../feed");
     const live = new Map<string, RadarToken>();
+    const liquidityHints = new Map<string, number | null>();
     for (const row of open) {
       const token = getCachedToken(row.mint)?.token;
       if (token) live.set(row.mint, token);
+      liquidityHints.set(row.mint, token?.liquidityUsd ?? row.last_liq ?? null);
     }
+    const fetched = await fetchPositionQuotes(
+      open.map((row) => row.mint),
+      { fresh: true, liquidityHints },
+    );
     await manageOpen(open, live, solUsd, fetched.quotes);
     g.__radarPaperRepriceAt = Date.now();
     const stillOpen = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");

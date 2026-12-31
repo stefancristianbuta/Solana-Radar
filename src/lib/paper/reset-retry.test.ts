@@ -24,5 +24,5 @@ test("reset skipped without the lease retries after the lease is acquired", asyn
   const lease = await import("./lease");
   assert.equal(await lease.acquirePaperLease(), true);
   await reset.ensurePaperReset();
-  assert.equal(await kvGet("paper_reset_version"), "2");
+  assert.equal(await kvGet("paper_reset_version"), "3");
 });
