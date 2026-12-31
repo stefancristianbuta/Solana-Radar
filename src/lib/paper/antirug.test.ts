@@ -480,6 +480,19 @@ test("radar discovery does not reject a runner because of token age", () => {
   assert.equal(isEarlyCoin({ marketCap: 2_500_000, ageMs: 24 * 3_600_000 }), false);
 });
 
+
+test("Safe and Organic books accept older organic runners", () => {
+  const cfg = paperConfig();
+  const older = token({
+    ageMs: 24 * 3_600_000,
+    safety: { top10HolderPct: 20, top1HolderPct: 8 },
+  });
+  assert.equal(strategyRejectReason("safe", older, cfg), null);
+  assert.equal(strategyRejectReason("organic", older, cfg), null);
+  assert.equal(strategyRejectReason("survivor", older, cfg), null);
+  assert.equal(strategyRejectReason("momentum", older, cfg), "too_old");
+});
+
 test("Paper books use their configured position sizing", () => {
   const cfg = { ...paperConfig(), baselinePositionSol: 0.25, positionSol: 1.5, deskSizePct: 10 };
   assert.equal(positionSolFor("baseline", cfg, 20), 0.25);
