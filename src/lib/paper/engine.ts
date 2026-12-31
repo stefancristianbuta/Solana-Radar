@@ -200,7 +200,7 @@ async function recordTrade(row: {
   slippageBps: number;
   pnlSol: number | null;
   strategyVersion: string | null;
-}, dbOverride?: Awaited<ReturnType<typeof paperDb>>): Promise<void> {
+}, dbOverride?: Pick<Awaited<ReturnType<typeof paperDb>>, "all" | "run">): Promise<void> {
   const db = dbOverride ?? await paperDb();
   await db.run(
     `INSERT INTO paper_trades (
