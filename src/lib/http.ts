@@ -1,5 +1,5 @@
 import type { ModuleId } from "./types";
-import { noteRateLimit, parseRetryAfter, schedule } from "./limiter";
+import { noteDexCall, noteRateLimit, parseRetryAfter, schedule } from "./limiter";
 import { recordFailure, recordSuccess } from "./telemetry/registry";
 
 const UA = "SolanaRadar/1.0 (+https://github.com/stefancristianbuta/Solana-Radar)";
@@ -62,6 +62,7 @@ export async function fetchJson<T>(
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 20_000);
       try {
+        if (module === "dexscreener") noteDexCall();
         const res = await fetch(url, {
           method: opts.method ?? "GET",
           headers: {

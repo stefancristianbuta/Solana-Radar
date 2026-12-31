@@ -163,12 +163,16 @@ function PaperTelemetry({ data }: { data: unknown }) {
     status: string;
     positions: { strategy: string; symbol: string | null; mint: string; quoteAgeMs: number | null; source: string; stale: boolean }[];
     books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number>; unavailable?: Record<string, number> }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; whyNoTrades: string | null }>;
+    reprice?: { targetMs: number; actualMs: number; latencyMs: number | null; rateLimited: number; dexCallsLastMinute: number };
   };
   return (
     <div className="mt-3 space-y-2 text-xs text-white/60">
       <p>
         Paper module {telemetry.status}. Last tick {telemetry.lastTickAt ? new Date(telemetry.lastTickAt).toLocaleTimeString() : "none"}
         {telemetry.lastTickMs != null ? ` · ${Math.round(telemetry.lastTickMs)} ms` : ""}. Stale positions {telemetry.stalePositions}.
+        {telemetry.reprice
+          ? ` Reprice ${telemetry.reprice.actualMs}ms / target ${telemetry.reprice.targetMs}ms · quote ${telemetry.reprice.latencyMs ?? "—"}ms · 429s ${telemetry.reprice.rateLimited} · dex ${telemetry.reprice.dexCallsLastMinute}/min.`
+          : ""}
       </p>
       <p className="text-white/40">
         Counters: last tick, since boot ({telemetry.labels.sinceBoot}), and all time ({telemetry.labels.allTime}).

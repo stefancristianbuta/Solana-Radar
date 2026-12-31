@@ -118,9 +118,50 @@ export default function PaperPage() {
     const id = setInterval(() => {
       if (!document.hidden) void load();
     }, 5_000);
+    let poll: ReturnType<typeof setInterval> | null = null;
+    const source = new EventSource("/api/paper/stream");
+    source.onmessage = (event) => {
+      try {
+        const live = JSON.parse(event.data) as {
+          repriceMs?: number;
+          equitySol?: number;
+          open?: PaperPositionView[];
+        };
+        if (!alive || !live.open) return;
+        setData((prev) => {
+          if (!prev) return prev;
+          const byId = new Map(live.open!.map((row) => [row.id, row]));
+          return {
+            ...prev,
+            repriceMs: live.repriceMs ?? prev.repriceMs,
+            summary: {
+              ...prev.summary,
+              equitySol: live.equitySol ?? prev.summary.equitySol,
+              openPositions: live.open!.length,
+            },
+            strategies: prev.strategies.map((strategy) => ({
+              ...strategy,
+              open: live.open!.filter((row) => row.strategy === strategy.id).map((row) => byId.get(row.id) ?? row),
+            })),
+          };
+        });
+      } catch {
+        // Ignore a malformed event and keep the last book.
+      }
+    };
+    source.onerror = () => {
+      source.close();
+      if (!poll) {
+        poll = setInterval(() => {
+          if (!document.hidden) void load();
+        }, 1_000);
+      }
+    };
     return () => {
       alive = false;
       clearInterval(id);
+      if (poll) clearInterval(poll);
+      source.close();
     };
   }, []);
 
@@ -205,6 +246,9 @@ export default function PaperPage() {
         {notice && <p className="mt-1.5 text-[11px] text-amber-200">{notice}</p>}
         {error && <p className="mt-1.5 text-[11px] text-rose">{error}</p>}
         {data?.resetAt && <p className="mt-1 text-[10px] text-white/35">Reset at {new Date(data.resetAt).toLocaleString()}</p>}
+        {data?.repriceMs != null && (
+          <p className="mt-0.5 text-[10px] text-white/35">Quote {Math.round(data.repriceMs / 100) / 10}s</p>
+        )}
       </header>
 
       <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto px-3 pb-1">

@@ -43,6 +43,8 @@ test("one-time paper reset archives old books and leaves radar data alone", asyn
   await kvSet("paper_control_state", JSON.stringify({ mode: "stopped", by: "web", at: now, source: "web" }));
   await kvSet("alert_keep", "yes");
 
+  const lease = await import("./lease");
+  assert.equal(await lease.acquirePaperLease(), true);
   const reset = await import("./reset");
   await reset.ensurePaperReset();
 
@@ -57,14 +59,14 @@ test("one-time paper reset archives old books and leaves radar data alone", asyn
 
   const control = JSON.parse((await kvGet("paper_control_state")) || "null") as { mode: string };
   assert.equal(control.mode, "active");
+  assert.equal(await kvGet("paper_reset_version"), "2");
   const telemetry = JSON.parse((await kvGet("paper_telemetry_v1")) || "null") as { absurdRejected: number; books: { baseline: { entries: number } } };
   assert.equal(telemetry.absurdRejected, 0);
   assert.equal(telemetry.books.baseline.entries, 0);
-  assert.equal(await kvGet("paper_reset_version"), "1");
   const resetAt = await kvGet("paper_reset_at");
   assert.ok(resetAt);
 
-  const archive = JSON.parse((await kvGet("paper_archive_v1")) || "null") as {
+  const archive = JSON.parse((await kvGet("paper_archive_v2")) || "null") as {
     positions: { id: string }[];
     trades: { id: string }[];
     burnedDevs: { wallet: string }[];

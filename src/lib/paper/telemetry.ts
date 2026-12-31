@@ -1,4 +1,5 @@
 import { kvGet, kvSet } from "../db";
+import { dexCallsLastMinute, dexscreenerPausedMs } from "../limiter";
 import { paperConfig } from "./config";
 import { STRATEGIES, type StrategyId } from "./strategies";
 
@@ -44,6 +45,14 @@ export interface PaperTelemetrySnapshot {
   status: "ok" | "degraded" | "disabled" | "idle";
   positions: PositionQuote[];
   books: Record<string, BookState>;
+  reprice: {
+    targetMs: number;
+    actualMs: number;
+    latencyMs: number | null;
+    rateLimited: number;
+    dexCallsLastMinute: number;
+    lastAt: string | null;
+  };
 }
 
 interface StoredAllTime {
@@ -73,6 +82,12 @@ const g = globalThis as typeof globalThis & {
     allTime: StoredAllTime;
     books: Record<string, BookState>;
     positions: PositionQuote[];
+    repriceTargetMs: number;
+    repriceActualMs: number;
+    repriceLatencyMs: number | null;
+    repriceRateLimited: number;
+    repriceLastAt: string | null;
+    repriceBackoffUntil: number;
   };
 };
 
@@ -174,6 +189,12 @@ function emptyState() {
     allTime: emptyStored(),
     books,
     positions: [] as PositionQuote[],
+    repriceTargetMs: paperConfig().repriceMs,
+    repriceActualMs: paperConfig().repriceMs,
+    repriceLatencyMs: null as number | null,
+    repriceRateLimited: 0,
+    repriceLastAt: null as string | null,
+    repriceBackoffUntil: 0,
   };
 }
 
@@ -424,7 +445,74 @@ export function paperTelemetrySnapshot(): PaperTelemetrySnapshot {
     status,
     positions: s.positions,
     books: s.books,
+    reprice: {
+      targetMs: s.repriceTargetMs ?? paperConfig().repriceMs,
+      actualMs: s.repriceActualMs ?? paperConfig().repriceMs,
+      latencyMs: s.repriceLatencyMs ?? null,
+      rateLimited: s.repriceRateLimited ?? 0,
+      dexCallsLastMinute: dexCallsLastMinute(),
+      lastAt: s.repriceLastAt ?? null,
+    },
   };
+}
+
+export function currentRepriceMs(): number {
+  const s = state();
+  const target = paperConfig().repriceMs;
+  s.repriceTargetMs = target;
+  if (Date.now() < (s.repriceBackoffUntil ?? 0) || dexCallsLastMinute() >= 120 || dexscreenerPausedMs() > 0) {
+    s.repriceActualMs = Math.max(2_000, target);
+    return s.repriceActualMs;
+  }
+  s.repriceActualMs = target;
+  return target;
+}
+
+export function noteReprice(input: {
+  intervalMs: number;
+  latencyMs: number;
+  rateLimited: boolean;
+  positions: PositionQuote[];
+}): void {
+  const s = state();
+  const target = paperConfig().repriceMs;
+  s.repriceTargetMs = target;
+  s.repriceLatencyMs = input.latencyMs;
+  s.repriceLastAt = new Date().toISOString();
+  s.positions = input.positions;
+  if (input.rateLimited) {
+    s.repriceRateLimited = (s.repriceRateLimited ?? 0) + 1;
+    s.repriceActualMs = Math.max(2_000, target * 2);
+    s.repriceBackoffUntil = Date.now() + 30_000;
+    return;
+  }
+  s.repriceActualMs = target;
+}
+
+const reconcileFlag = globalThis as typeof globalThis & { __radarPaperReconciled?: boolean };
+
+export async function reconcilePaperTelemetryFromDb(): Promise<void> {
+  if (reconcileFlag.__radarPaperReconciled) return;
+  reconcileFlag.__radarPaperReconciled = true;
+  const { getDb } = await import("../db");
+  const db = await getDb();
+  const buys = await db.all<{ strategy: string; n: number }>(
+    "SELECT strategy, COUNT(*) AS n FROM paper_trades WHERE side = 'buy' GROUP BY strategy",
+  );
+  const sells = await db.all<{ strategy: string; reason: string; n: number }>(
+    "SELECT strategy, reason, COUNT(*) AS n FROM paper_trades WHERE side = 'sell' GROUP BY strategy, reason",
+  );
+  const s = state();
+  for (const strategy of STRATEGIES) {
+    const book = s.books[strategy.id];
+    if (!book) continue;
+    const entries = Number(buys.find((row) => row.strategy === strategy.id)?.n ?? 0);
+    book.allTime.entries = entries;
+    book.sinceBoot.entries = entries;
+    const exits: Record<string, number> = {};
+    for (const row of sells.filter((item) => item.strategy === strategy.id)) exits[row.reason] = Number(row.n);
+    book.allTime.exits = exits;
+  }
 }
 
 export function paperWhyNoTrades(strategy: string): string | null {

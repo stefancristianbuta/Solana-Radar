@@ -174,6 +174,25 @@ export function schedule<T>(
   return promise;
 }
 
+const dexCalls: number[] = [];
+
+export function noteDexCall(): void {
+  const now = Date.now();
+  dexCalls.push(now);
+  while (dexCalls.length && now - dexCalls[0] > 60_000) dexCalls.shift();
+  if (dexCalls.length > 240) dexCalls.splice(0, dexCalls.length - 240);
+}
+
+export function dexCallsLastMinute(): number {
+  const now = Date.now();
+  while (dexCalls.length && now - dexCalls[0] > 60_000) dexCalls.shift();
+  return dexCalls.length;
+}
+
+export function dexscreenerPausedMs(): number {
+  return Math.max(0, bucket("dexscreener").pausedUntil - Date.now());
+}
+
 export function limiterSnapshot(): Record<string, { queued: number; pausedMs: number; tokens: number }> {
   const out: Record<string, { queued: number; pausedMs: number; tokens: number }> = {};
   for (const [source, b] of buckets()) {
