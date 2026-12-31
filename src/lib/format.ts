@@ -41,3 +41,24 @@ export function shortAddr(addr: string): string {
 export function clsx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
+
+const VIENNA = "Europe/Vienna";
+
+export function formatViennaDateTime(value: string | number | Date): string {
+  return new Date(value).toLocaleString("en-US", {
+    timeZone: VIENNA,
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function formatViennaTime(value: string | number | Date): string {
+  return new Date(value).toLocaleTimeString("en-US", {
+    timeZone: VIENNA,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { TokenLogo } from "@/components/TokenLogo";
+import { formatViennaDateTime } from "@/lib/format";
 import type { PaperClosedView, PaperPayload, PaperPositionView, PaperStrategyView } from "@/lib/paper/report";
 
 function sol(n: number | null | undefined, digits = 3): string {
@@ -50,7 +51,7 @@ function mcap(n: number | null | undefined): string {
 
 function usd(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
-  return `$${Math.round(n).toLocaleString()}`;
+  return `$${Math.round(n).toLocaleString("en-US")}`;
 }
 
 function exitTag(reason: string | null): string {
@@ -265,7 +266,7 @@ export default function PaperPage() {
             </span>
             <div className="text-right text-[10px] text-white/40">
               {control?.envDisabled ? "PAPER_TRADING_ENABLED off" : control?.by ? `${control.by}` : "default"}
-              {control?.at ? ` · ${new Date(control.at).toLocaleString()}` : ""}
+              {control?.at ? ` · ${formatViennaDateTime(control.at)}` : ""}
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -280,19 +281,19 @@ export default function PaperPage() {
                 className={`min-h-10 rounded-full px-4 text-[12px] font-semibold ${confirmReset ? "bg-amber-300/20 text-amber-200" : "bg-white/10 text-white/80"}`}
                 onClick={() => void requestReset()}
               >
-                {confirmReset ? "Confirmă" : "Reset"}
+                {confirmReset ? "Confirm" : "Reset"}
               </button>
             </div>
           </div>
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[12px] tabular">
-          <Metric label="Azi" value={signedSol(todayPnl, 3)} className={tone(todayPnl)} />
+          <Metric label="Today" value={signedSol(todayPnl, 3)} className={tone(todayPnl)} />
           <Metric label="PnL" value={signedSol(allTimePnl, 3)} className={tone(allTimePnl)} />
           <Metric label="Open" value={data ? String(data.summary.openPositions) : "—"} />
         </div>
         {notice && <p className="mt-1.5 text-[11px] text-amber-200">{notice}</p>}
         {error && <p className="mt-1.5 text-[11px] text-rose">{error}</p>}
-        {data?.resetAt && <p className="mt-1 text-[10px] text-white/35">Reset at {new Date(data.resetAt).toLocaleString()}</p>}
+        {data?.resetAt && <p className="mt-1 text-[10px] text-white/35">Reset at {formatViennaDateTime(data.resetAt)}</p>}
         {data?.strategyVersion && <p className="mt-0.5 text-[10px] text-white/35">{data.strategyVersion}</p>}
         {data?.repriceMs != null && (
           <p className="mt-0.5 text-[10px] text-white/35">Quote {Math.round(data.repriceMs / 100) / 10}s</p>
@@ -313,8 +314,8 @@ export default function PaperPage() {
       </div>
 
       <div className="mt-2 flex border-b border-white/10 px-3">
-        <Tab active={tab === "open"} label="Poziții" count={positions.length} onClick={() => setTab("open")} />
-        <Tab active={tab === "hist"} label="Istoric" count={history.length} onClick={() => setTab("hist")} />
+        <Tab active={tab === "open"} label="Positions" count={positions.length} onClick={() => setTab("open")} />
+        <Tab active={tab === "hist"} label="History" count={history.length} onClick={() => setTab("hist")} />
       </div>
 
       {tab === "open" ? (
@@ -327,14 +328,14 @@ export default function PaperPage() {
               onToggle={() => setOpenId((current) => (current === position.id ? null : position.id))}
             />
           ))}
-          {data && positions.length === 0 && <p className="px-3 py-8 text-center text-xs text-white/35">Nicio poziție deschisă.</p>}
+          {data && positions.length === 0 && <p className="px-3 py-8 text-center text-xs text-white/35">No open positions.</p>}
         </section>
       ) : (
         <section>
           {history.map((row) => (
             <HistoryRow key={row.id} row={row} />
           ))}
-          {data && history.length === 0 && <p className="px-3 py-8 text-center text-xs text-white/35">Niciun trade închis.</p>}
+          {data && history.length === 0 && <p className="px-3 py-8 text-center text-xs text-white/35">No closed trades.</p>}
           <div className="px-3 py-2 text-right">
             <a href="/api/paper?format=csv" className="text-[11px] text-mint">
               CSV
@@ -349,8 +350,8 @@ export default function PaperPage() {
           className="flex min-h-12 w-full items-center justify-between px-3 text-left"
           onClick={() => setStatsOpen((open) => !open)}
         >
-          <span className="text-sm font-semibold">Statistici</span>
-          <span className="text-xs text-white/40">{statsOpen ? "Ascunde" : "Arată"}</span>
+          <span className="text-sm font-semibold">Stats</span>
+          <span className="text-xs text-white/40">{statsOpen ? "Hide" : "Show"}</span>
         </button>
         {statsOpen && (
           <div className="space-y-3 border-t border-white/10 px-3 py-3">
@@ -358,7 +359,7 @@ export default function PaperPage() {
               <BookStats key={strategy.id} strategy={strategy} />
             ))}
             <p className="text-[10px] leading-4 text-white/35">
-              Telemetrie completă pe <Link href="/status" className="text-mint">/status</Link>. Pierderile sunt în roșu. Compară fiecare book cu Baseline.
+              Full telemetry is on <Link href="/status" className="text-mint">/status</Link>. Losses are shown in red. Compare each book with Baseline.
             </p>
           </div>
         )}

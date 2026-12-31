@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { clsx } from "@/lib/format";
+import { clsx, formatViennaDateTime, formatViennaTime } from "@/lib/format";
 import type { HealthPayload, ModuleHealth } from "@/lib/types";
 
 const ORDER = [
@@ -76,12 +76,12 @@ export default function StatusPage() {
           </div>
           <p className="mt-2 text-xs text-white/45">
             Uptime {Math.round(health.uptimeSec / 60)}m · {health.tokenCount} tokens · feed{" "}
-            {health.feedUpdatedAt ? new Date(health.feedUpdatedAt).toLocaleTimeString() : "pending"}
+            {health.feedUpdatedAt ? formatViennaTime(health.feedUpdatedAt) : "pending"}
           </p>
           {health.paper && (
             <p className="mt-2 text-xs text-white/45">
               Paper {health.paper.enabled ? "on" : "off"} · {health.paper.openPositions} open · {health.paper.trades} trades
-              {health.paper.lastTickAt ? ` · tick ${new Date(health.paper.lastTickAt).toLocaleTimeString()}` : ""}
+              {health.paper.lastTickAt ? ` · tick ${formatViennaTime(health.paper.lastTickAt)}` : ""}
               {health.paper.lastError ? ` · ${health.paper.lastError}` : ""}
             </p>
           )}
@@ -90,7 +90,7 @@ export default function StatusPage() {
               Paper control {health.paper.control.mode === "active" ? "Running" : "Stopped"}
               {health.paper.control.envDisabled ? " · env kill switch" : ""}
               {health.paper.control.by ? ` · ${health.paper.control.by}` : ""}
-              {health.paper.control.at ? ` · ${new Date(health.paper.control.at).toLocaleString()}` : ""}
+              {health.paper.control.at ? ` · ${formatViennaDateTime(health.paper.control.at)}` : ""}
             </p>
           )}
           {health.paper?.telemetry ? <PaperTelemetry data={health.paper.telemetry} /> : null}
@@ -170,7 +170,7 @@ function PaperTelemetry({ data }: { data: unknown }) {
     <div className="mt-3 space-y-2 text-xs text-white/60">
       <p>
         {telemetry.strategyVersion ? `Strategy ${telemetry.strategyVersion}. ` : ""}
-        Paper module {telemetry.status}. Last tick {telemetry.lastTickAt ? new Date(telemetry.lastTickAt).toLocaleTimeString() : "none"}
+        Paper module {telemetry.status}. Last tick {telemetry.lastTickAt ? formatViennaTime(telemetry.lastTickAt) : "none"}
         {telemetry.lastTickMs != null ? ` · ${Math.round(telemetry.lastTickMs)} ms` : ""}. Stale positions {telemetry.stalePositions}.
         {telemetry.reprice
           ? ` Reprice ${telemetry.reprice.actualMs}ms / target ${telemetry.reprice.targetMs}ms · quote ${telemetry.reprice.latencyMs ?? "—"}ms · 429s ${telemetry.reprice.rateLimited} · dex ${telemetry.reprice.dexCallsLastMinute}/min.`
