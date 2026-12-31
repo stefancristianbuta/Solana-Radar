@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paperConfig } from "./config";
+import { paperConfig, paperConfigFingerprint } from "./config";
 import {
   antiRugRejectReason,
   clearProtectiveBuffer,
@@ -491,6 +491,13 @@ test("Safe and Organic books accept older organic runners", () => {
   assert.equal(strategyRejectReason("organic", older, cfg), null);
   assert.equal(strategyRejectReason("survivor", older, cfg), null);
   assert.equal(strategyRejectReason("momentum", older, cfg), "too_old");
+});
+
+
+test("Paper strategy fingerprint is stable and changes with configuration", () => {
+  const cfg = paperConfig();
+  assert.equal(paperConfigFingerprint(cfg), paperConfigFingerprint({ ...cfg }));
+  assert.notEqual(paperConfigFingerprint(cfg), paperConfigFingerprint({ ...cfg, positionSol: cfg.positionSol + 0.1 }));
 });
 
 test("Paper books use their configured position sizing", () => {
