@@ -131,16 +131,21 @@ export function hasRugcheckDanger(token: RadarToken): boolean {
 
 export function top10Of(token: RadarToken): number | null {
   const holders = circulatingHolders(token);
-  if (holders.length) return holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0);
-  if ((token.topHolders ?? []).length) return 0;
-  return token.safety.top10HolderPct;
+  const listed = holders.length ? holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0) : null;
+  const aggregate = token.safety.top10HolderPct;
+  if (listed == null) return aggregate;
+  if (aggregate == null) return listed;
+  // Prefer the more conservative value when the holder list is partial or disagrees with RugCheck.
+  return Math.max(listed, aggregate);
 }
 
 export function top1Of(token: RadarToken): number | null {
   const holders = circulatingHolders(token);
-  if (holders.length) return Math.max(...holders.map((holder) => holder.pct));
-  if ((token.topHolders ?? []).length) return 0;
-  return token.safety.top1HolderPct;
+  const listed = holders.length ? Math.max(...holders.map((holder) => holder.pct)) : null;
+  const aggregate = token.safety.top1HolderPct;
+  if (listed == null) return aggregate;
+  if (aggregate == null) return listed;
+  return Math.max(listed, aggregate);
 }
 
 export function antiRugRejectReason(id: StrategyId, token: RadarToken, burned?: Set<string>): string | null {
