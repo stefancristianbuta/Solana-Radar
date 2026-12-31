@@ -7,6 +7,8 @@ import {
   deskFailClosedReason,
   noteProtectiveSample,
   protectiveExitReason,
+  top10Of,
+  top1Of,
 } from "./antirug";
 import { deskRejectReason, strategyRejectReason } from "./strategies";
 import type { RadarToken, SafetyReport, TopHolder } from "../types";
@@ -453,6 +455,20 @@ test("AMM pool top holder is excluded from concentration gates", () => {
     safety: { top10HolderPct: 50, top1HolderPct: 50 },
   });
   assert.equal(antiRugRejectReason("safe", wallet), "top_holder_concentration");
+});
+
+
+test("holder concentration never understates RugCheck aggregates when holder lists are partial", () => {
+  const coin = token({
+    topHolders: [
+      { address: "wallet-a", owner: "wallet-a", pct: 8, insider: false },
+      { address: "wallet-b", owner: "wallet-b", pct: 6, insider: false },
+    ],
+    safety: { top10HolderPct: 48, top1HolderPct: 26 },
+  });
+  assert.equal(top10Of(coin), 48);
+  assert.equal(top1Of(coin), 26);
+  assert.equal(antiRugRejectReason("safe", coin), "top_holder_concentration");
 });
 
 test("flash crash and fast liquidity drain fire inside a 10-30s window", () => {
