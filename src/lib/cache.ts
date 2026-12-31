@@ -109,6 +109,14 @@ export async function cached<T>(
   }
 }
 
+export function sweepCache(): void {
+  const now = Date.now();
+  for (const [key, entry] of map()) {
+    if (entry.staleUntil < now) map().delete(key);
+  }
+}
+
 export function cacheStats(): { entries: number; maxEntries: number } {
+  sweepCache();
   return { entries: map().size, maxEntries: MAX_ENTRIES };
 }

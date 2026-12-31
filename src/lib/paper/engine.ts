@@ -65,6 +65,7 @@ export interface PaperRuntime {
 const g = globalThis as typeof globalThis & {
   __radarPaperTick?: boolean;
   __radarPaperRuntime?: PaperRuntime;
+  __radarPaperNotes?: { text: string; mint?: string }[];
 };
 
 export function paperRuntime(): PaperRuntime {
@@ -116,6 +117,15 @@ export async function ensureAccounts(): Promise<void> {
 }
 
 async function noteTelegram(text: string, mint?: string): Promise<void> {
+  if (!g.__radarPaperNotes) g.__radarPaperNotes = [];
+  if (g.__radarPaperNotes.length >= 40) return;
+  g.__radarPaperNotes.push({ text, mint });
+}
+
+async function flushPaperTelegram(): Promise<void> {
+  const notes = g.__radarPaperNotes ?? [];
+  g.__radarPaperNotes = [];
+  if (!notes.length) return;
   const cfg = paperConfig();
   if (!cfg.telegramEnabled) return;
   const bot = process.env.TELEGRAM_BOT_TOKEN;
@@ -124,11 +134,15 @@ async function noteTelegram(text: string, mint?: string): Promise<void> {
   const hourKey = `paper_tg_${new Date().toISOString().slice(0, 13)}`;
   const sent = Number((await kvGet(hourKey)) || 0);
   if (sent >= cfg.telegramMaxPerHour) return;
+  const only = notes.length === 1 ? notes[0] : null;
+  const text = only
+    ? only.text
+    : [`<b>PAPER</b> · ${notes.length} fills`, ...notes.map((note) => note.text.replace(/^<b>PAPER<\/b> · /, ""))].join("\n\n").slice(0, 3500);
   try {
     await deliverTelegram(
       {
         text,
-        replyMarkup: mint ? telegramKeyboard(mint) : { inline_keyboard: [] },
+        replyMarkup: only?.mint ? telegramKeyboard(only.mint) : { inline_keyboard: [] },
       },
       chat,
       bot,
@@ -612,6 +626,7 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     recordFailure("paper", err, { latencyMs: Date.now() - t0 });
     log("warn", "paper", "tick_failed", { error: runtime.lastError });
   } finally {
+    await flushPaperTelegram().catch((err) => notePaperError(err));
     g.__radarPaperTick = false;
   }
 }
