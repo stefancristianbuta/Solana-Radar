@@ -208,8 +208,13 @@ export function rankCandidate(token: RadarToken): number {
   return token.score + organic + early + Math.min(10, (token.liquidityUsd ?? 0) / 5_000);
 }
 
-export function positionSolFor(_id: StrategyId, cfg: PaperConfig): number {
-  return cfg.positionSol;
+export function positionSolFor(id: StrategyId, cfg: PaperConfig, equitySol = 0): number {
+  if (id === "baseline") return Math.max(0, cfg.baselinePositionSol);
+  if (id === "desk") {
+    const percentageSize = equitySol > 0 ? (equitySol * cfg.deskSizePct) / 100 : cfg.positionSol;
+    return Math.max(0, percentageSize);
+  }
+  return Math.max(0, cfg.positionSol);
 }
 
 export function holdMsFor(id: string, entryAgeMs: number | null, cfg: PaperConfig): number {
