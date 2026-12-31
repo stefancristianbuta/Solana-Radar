@@ -19,7 +19,7 @@ test("database transactions commit all writes and roll back failed batches", asy
       "SELECT k, v FROM kv WHERE k IN ($1, $2) ORDER BY k",
       ["tx_commit_a", "tx_commit_b"],
     );
-    assert.deepEqual(committed, [{ k: "tx_commit_a", v: "a" }, { k: "tx_commit_b", v: "b" }]);
+    assert.deepEqual(committed.map((row) => ({ k: row.k, v: row.v })), [{ k: "tx_commit_a", v: "a" }, { k: "tx_commit_b", v: "b" }]);
 
     await assert.rejects(
       db.transaction(async (tx) => {
