@@ -109,6 +109,7 @@ export interface PaperPayload {
   trades: PaperTrade[];
   closed: PaperClosedView[];
   control: Awaited<ReturnType<typeof readPaperControl>>;
+  resetAt: string | null;
   summary: {
     equitySol: number;
     unrealizedSol: number;
@@ -126,6 +127,8 @@ function n(value: unknown): number {
 
 export async function getPaperReport(limit = 80): Promise<PaperPayload> {
   const cfg = paperConfig();
+  const { ensurePaperReset, paperResetAt } = await import("./reset");
+  await ensurePaperReset();
   await ensureAccounts();
   const db = await getDb();
   const solUsd = await solUsdPrice();
@@ -350,6 +353,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     trades,
     closed,
     control: await readPaperControl(),
+    resetAt: await paperResetAt(),
     summary: {
       equitySol: strategies.reduce((sum, book) => sum + book.equitySol, 0),
       unrealizedSol: strategies.reduce((sum, book) => sum + book.unrealizedPnlSol, 0),

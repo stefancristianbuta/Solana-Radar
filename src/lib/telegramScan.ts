@@ -106,33 +106,17 @@ async function pollOnce(): Promise<void> {
   let handled = 0;
   for (const update of body.result ?? []) {
     next = Math.max(next, update.update_id + 1);
-    const callback = update.callback_query;
-    if (callback?.data?.startsWith("pc:")) {
-      if (String(callback.message?.chat?.id ?? "") !== String(chat)) continue;
-      const { resolvePaperPending } = await import("./paper/control");
-      const accept = callback.data.startsWith("pc:ok:");
-      const id = callback.data.split(":")[2] || "";
-      const textOut = await resolvePaperPending(id, accept, "telegram");
-      await fetch(`https://api.telegram.org/bot${bot}/answerCallbackQuery`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callback_query_id: callback.id, text: textOut }),
-        signal: AbortSignal.timeout(8_000),
-      });
-      await reply(chat, textOut);
-      handled += 1;
-      continue;
-    }
     const message = update.message;
     if (!message?.text) continue;
     if (String(message.chat?.id ?? "") !== String(chat)) continue;
     const text = message.text.trim();
-    const command = text.match(/^\/(pause|stop|resume|paper)(?:@\w+)?$/i)?.[1]?.toLowerCase();
+    const command = text.match(/^\/(pause|stop|resume|start|paper)(?:@\w+)?$/i)?.[1]?.toLowerCase();
     if (command) {
       const control = await import("./paper/control");
       if (command === "paper") await reply(chat, await control.paperStatusSummary());
       else {
-        await control.applyPaperControl(command as "pause" | "stop" | "resume", "telegram", "telegram");
+        const action = control.normalizePaperAction(command);
+        if (action) await control.applyPaperControl(action, "telegram", "telegram");
         await reply(chat, await control.paperStatusSummary());
       }
       handled += 1;

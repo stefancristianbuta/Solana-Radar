@@ -633,6 +633,8 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
   g.__radarPaperTick = true;
   const t0 = Date.now();
   try {
+    const { ensurePaperReset } = await import("./reset");
+    await ensurePaperReset();
     await loadPaperTelemetry();
     beginPaperTick();
     await ensureAccounts();
@@ -645,9 +647,8 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     const missing = open.filter((row) => !live.has(row.mint)).map((row) => row.mint);
     const fetched = await fetchPositionQuotes(missing);
     await manageOpen(open, live, solUsd, fetched.quotes);
-    const { paperEntriesAllowed, paperIsStopped } = await import("./control");
-    if (await paperIsStopped()) await closeAllPaperPositions(live, solUsd);
-    else if (await paperEntriesAllowed()) await maybeBuy(tokens, solUsd);
+    const { paperEntriesAllowed } = await import("./control");
+    if (await paperEntriesAllowed()) await maybeBuy(tokens, solUsd);
     await markDrawdowns(solUsd);
     await maybeDailySummary();
     const counts = await db.all<{ open_n: number; trade_n: number }>(
