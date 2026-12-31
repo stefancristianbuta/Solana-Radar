@@ -55,3 +55,18 @@ test("Jupiter liquidity lookup is cached for 60s when no hint exists", async () 
   assert.equal(first.quotes.get("VOXOL2")?.liquidityUsd, 1200);
   assert.equal(second.quotes.get("VOXOL2")?.liquidityUsd, 1200);
 });
+
+
+test("missing DEX pair is not treated as a confirmed dead pool when Jupiter is unavailable", async () => {
+  resetPaperJupiterCallCount();
+  const result = await fetchPositionQuotes(["MINT_UNKNOWN"], {
+    fresh: true,
+    fetchers: {
+      fetchDs: async () => [],
+      fetchJup: async () => {
+        throw new Error("Jupiter unavailable");
+      },
+    },
+  });
+  assert.equal(result.quotes.get("MINT_UNKNOWN")?.poolGone, false);
+});
