@@ -2,7 +2,7 @@ import { isEarlyCoin } from "../history";
 import type { RadarToken, WindowStats } from "../types";
 import type { PaperConfig } from "./config";
 
-export type StrategyId = "baseline" | "safe" | "momentum" | "survivor" | "organic" | "desk";
+export type StrategyId = "baseline" | "safe" | "safe_65" | "momentum" | "survivor" | "organic" | "desk";
 
 export interface StrategyDef {
   id: StrategyId;
@@ -22,6 +22,11 @@ export const STRATEGIES: StrategyDef[] = [
     summary: "Score 70+, rug low or medium, liquidity at least $10k, top 10 holders under 25%.",
   },
   {
+    id: "safe_65",
+    label: "Safe 65",
+    summary: "Same as Safe, with Organic Score at least 65.",
+  },
+  {
     id: "momentum",
     label: "Momentum",
     summary: "Confirmed buy pressure: 80% buys, volume at least 60% of market cap, 3x volume spike, age under 6h.",
@@ -34,12 +39,12 @@ export const STRATEGIES: StrategyDef[] = [
   {
     id: "organic",
     label: "Organic",
-    summary: "Real-trader tape, not bot or wash flow, rug risk low only.",
+    summary: "Real-trader tape, not bot or wash flow, rug risk low or medium.",
   },
   {
     id: "desk",
     label: "Desk",
-    summary: "Public desk rules on pump.fun coins aged 10-60 minutes. Missing bundle, sniper, or prior-rug data is a kill.",
+    summary: "Public desk rules on pump.fun coins aged 10-60 minutes. Unavailable bundle, sniper, or prior-rug fields are skipped.",
   },
 ];
 
@@ -98,8 +103,9 @@ export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: Pap
 
   if (id === "desk") return deskRejectReason(token, cfg, burned);
 
-  if (id === "safe") {
-    if (token.score < cfg.safeMinScore) return "score_too_low";
+  if (id === "safe" || id === "safe_65") {
+    const minScore = id === "safe_65" ? cfg.safe65MinScore : cfg.safeMinScore;
+    if (token.score < minScore) return "score_too_low";
     if (token.rugRisk !== "low" && token.rugRisk !== "med") return "risk";
     if (liq < cfg.safeMinLiq) return "liquidity";
     const top10 = token.safety.top10HolderPct;
@@ -132,41 +138,53 @@ export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: Pap
     return null;
   }
 
-  if (token.rugRisk !== "low") return "risk";
+  if (token.rugRisk === "high") return "risk";
   if (!token.heuristics.realTraderLike || token.heuristics.botLike || token.heuristics.washLike) return "risk";
   if (liq < 8_000) return "liquidity";
   if (token.ageMs != null && token.ageMs > cfg.maxAgeMs) return "too_old";
   return null;
 }
 
-export function deskMissingField(token: RadarToken): string | null {
-  if (!token.creator) return "creator";
-  if (token.safety.creatorBalancePct == null) return "dev_hold";
-  if (token.safety.top10HolderPct == null && !(token.topHolders ?? []).length) return "top10";
-  if (token.holdersCount == null) return "holders";
-  if (token.safety.rugged == null) return "rugged";
-  if (token.safety.mintAuthorityRevoked == null || token.safety.freezeAuthorityRevoked == null) return "authorities";
-  if (!(token.safety.risks ?? []).length && token.safety.riskScore == null) return "honeypot";
-  return "prior_rugs_bundles_snipers";
+export function deskUnavailableFields(token: RadarToken): string[] {
+  const missing: string[] = [];
+  const risks = token.safety.risks ?? [];
+  const hasPriorRug = risks.some((risk) => /rug|creator history|prior/i.test(`${risk.name} ${risk.description ?? ""}`));
+  const insiderPct = (token.topHolders ?? []).filter((holder) => holder.insider).reduce((sum, holder) => sum + holder.pct, 0);
+  const hasSniper = risks.some((risk) => /snip/i.test(`${risk.name} ${risk.description ?? ""}`)) || (token.badges ?? []).some((badge) => badge.id === "snipers");
+  if (!hasPriorRug) missing.push("prior_rugs");
+  if (!(token.topHolders ?? []).some((holder) => holder.insider) && insiderPct === 0) missing.push("bundled_supply");
+  if (!hasSniper) missing.push("sniper_holdings");
+  if (token.safety.creatorBalancePct == null) missing.push("dev_hold");
+  if (top10ExcludingCurve(token) == null) missing.push("top10");
+  if (token.holdersCount == null) missing.push("holders");
+  if (!token.creator) missing.push("creator");
+  return missing;
 }
 
 export function deskRejectReason(token: RadarToken, cfg: PaperConfig, burned?: Set<string>): string | null {
   const platform = `${token.launchPlatform ?? ""} ${token.dexId ?? ""} ${token.dexLabel ?? ""}`.toLowerCase();
   const pump = platform.includes("pump") || token.address.endsWith("pump");
   if (!pump) return "not_pump";
-  if (token.ageMs == null) return "missing_data";
+  if (token.priceUsd == null || token.liquidityUsd == null || token.ageMs == null) return "missing_data";
+  if (!token.safety.sources.includes("rugcheck")) return "missing_data";
   if (token.ageMs < cfg.deskMinAgeMs) return "too_young";
   if (token.ageMs > cfg.deskMaxAgeMs) return "too_old";
-  if (deskMissingField(token)) return "missing_data";
   if (token.creator && burned?.has(token.creator)) return "burned_dev";
   if (token.safety.rugged) return "risk";
+  if (token.safety.mintAuthorityRevoked == null || token.safety.freezeAuthorityRevoked == null) return "missing_data";
   if (token.safety.mintAuthorityRevoked === false || token.safety.freezeAuthorityRevoked === false) return "risk";
   if ((token.safety.risks ?? []).some((risk) => /honeypot/i.test(`${risk.name} ${risk.description ?? ""}`))) return "risk";
-  if ((token.holdersCount ?? 0) < 50) return "risk";
-  if ((token.safety.creatorBalancePct ?? 0) > 10) return "risk";
+  if ((token.safety.risks ?? []).some((risk) => /rug/i.test(`${risk.name} ${risk.description ?? ""}`) && /creator|dev|history/i.test(`${risk.name} ${risk.description ?? ""}`))) {
+    return "risk";
+  }
+  const badges = new Set((token.badges ?? []).map((badge) => badge.id));
+  if (badges.has("dev-history") || token.safety.creatorFlags.some((flag) => /mint/i.test(flag))) return "risk";
+  if (token.holdersCount != null && token.holdersCount < 50) return "risk";
+  if (token.safety.creatorBalancePct != null && token.safety.creatorBalancePct > 10) return "risk";
+  const insiderPct = (token.topHolders ?? []).filter((holder) => holder.insider).reduce((sum, holder) => sum + holder.pct, 0);
+  if (insiderPct >= 20) return "risk";
   const top10 = top10ExcludingCurve(token);
-  if (top10 == null) return "missing_data";
-  if (top10 > 40) return "top10";
+  if (top10 != null && top10 > 40) return "top10";
   return null;
 }
 
@@ -188,9 +206,8 @@ export function rankCandidate(token: RadarToken): number {
   return token.score + organic + early + Math.min(10, (token.liquidityUsd ?? 0) / 5_000);
 }
 
-export function positionSolFor(id: StrategyId, cfg: PaperConfig, equitySol?: number): number {
-  if (id === "desk") return Math.max(0, (equitySol ?? cfg.startingSol) * (cfg.deskSizePct / 100));
-  return id === "baseline" ? cfg.baselinePositionSol : cfg.positionSol;
+export function positionSolFor(_id: StrategyId, cfg: PaperConfig): number {
+  return cfg.positionSol;
 }
 
 export function holdMsFor(id: string, entryAgeMs: number | null, cfg: PaperConfig): number {

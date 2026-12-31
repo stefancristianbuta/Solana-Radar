@@ -7,6 +7,7 @@ export interface BookCounters {
   entries: number;
   rejections: Record<string, number>;
   exits: Record<string, number>;
+  unavailable: Record<string, number>;
 }
 
 export interface PositionQuote {
@@ -76,7 +77,7 @@ const g = globalThis as typeof globalThis & {
 };
 
 function emptyBook(): BookCounters {
-  return { candidates: 0, entries: 0, rejections: {}, exits: {} };
+  return { candidates: 0, entries: 0, rejections: {}, exits: {}, unavailable: {} };
 }
 
 function emptyState() {
@@ -124,6 +125,7 @@ function addBook(target: BookCounters, source: BookCounters) {
   target.entries += source.entries;
   for (const [key, value] of Object.entries(source.rejections)) bump(target.rejections, key, value);
   for (const [key, value] of Object.entries(source.exits)) bump(target.exits, key, value);
+  for (const [key, value] of Object.entries(source.unavailable ?? {})) bump(target.unavailable, key, value);
 }
 
 export function safePaperError(err: unknown): string {
@@ -179,6 +181,17 @@ export function noteCandidate(strategy: StrategyId): void {
 export function noteRejection(strategy: StrategyId, reason: string): void {
   const book = state().books[strategy];
   bump(book.lastTick.rejections, reason);
+}
+
+export function noteUnavailable(strategy: StrategyId, field: string): void {
+  const book = state().books[strategy];
+  if (!book.lastTick.unavailable) book.lastTick.unavailable = {};
+  bump(book.lastTick.unavailable, field);
+}
+
+export function setBookLastEntry(strategy: string, at: string | null): void {
+  const book = state().books[strategy];
+  if (book && at) book.lastEntryAt = at;
 }
 
 export function noteEntry(strategy: StrategyId): void {
@@ -252,16 +265,17 @@ export function finishPaperTick(durationMs: number, positions: PositionQuote[]):
     addBook(book.sinceBoot, book.lastTick);
     addBook(book.allTime, book.lastTick);
     const lastEntry = book.lastEntryAt ? Date.parse(book.lastEntryAt) : null;
-    const quietForAWhile = lastEntry == null || Date.now() - lastEntry > hintAfter;
-    const quiet = book.sinceBoot.entries === 0 || quietForAWhile;
-    if (!quiet || book.lastTick.entries > 0) {
+    const idleMs = lastEntry == null ? hintAfter : Date.now() - lastEntry;
+    if (book.lastTick.entries > 0 || idleMs < hintAfter) {
       book.whyNoTrades = null;
       continue;
     }
+    const idleMin = Math.max(1, Math.round(idleMs / 60_000));
     const top = Object.entries(book.lastTick.rejections).sort((a, b) => b[1] - a[1])[0];
+    const since = lastEntry == null ? "No entry recorded yet." : `No entry for ${idleMin}m.`;
     book.whyNoTrades = top
-      ? `No entries since boot. Last tick mostly rejected for ${top[0].replaceAll("_", " ")} (${top[1]}).`
-      : "No entries since boot. Last tick found no candidates.";
+      ? `${since} Last tick mostly rejected for ${top[0].replaceAll("_", " ")} (${top[1]}).`
+      : `${since} Last tick found no candidates.`;
   }
 }
 

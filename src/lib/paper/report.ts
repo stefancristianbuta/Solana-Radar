@@ -44,14 +44,36 @@ export interface PaperPositionView {
   entryMcap: number | null;
   currentMcap: number | null;
   sizeSol: number;
+  investedSol: number;
   unrealizedPct: number | null;
   realizedSol: number;
+  pnlSol: number | null;
+  pnlPct: number | null;
   stopPriceUsd: number;
   nextTargetUsd: number | null;
   trailStopUsd: number | null;
   timeStopInMs: number;
   quoteAgeMs: number | null;
+  quoteSource: string | null;
   stale: boolean;
+}
+
+export interface PaperClosedView {
+  id: string;
+  strategy: string;
+  book: string;
+  mint: string;
+  symbol: string | null;
+  logoUrl: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  entryPriceUsd: number;
+  exitPriceUsd: number | null;
+  costSol: number;
+  pnlSol: number | null;
+  pnlPct: number | null;
+  exitReason: string | null;
+  excludeFromStats: boolean;
 }
 
 export interface PaperStrategyView {
@@ -73,6 +95,8 @@ export interface PaperStrategyView {
   whyNoTrades: string | null;
   closed: number;
   open: PaperPositionView[];
+  rejections: Record<string, number>;
+  unavailable: Record<string, number>;
 }
 
 export interface PaperPayload {
@@ -83,6 +107,7 @@ export interface PaperPayload {
   runtime: ReturnType<typeof paperRuntime>;
   strategies: PaperStrategyView[];
   trades: PaperTrade[];
+  closed: PaperClosedView[];
   control: Awaited<ReturnType<typeof readPaperControl>>;
   summary: {
     equitySol: number;
@@ -104,6 +129,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
   await ensureAccounts();
   const db = await getDb();
   const solUsd = await solUsdPrice();
+  const telemetry = paperTelemetrySnapshot();
   const strategies: PaperStrategyView[] = [];
   for (const strategy of STRATEGIES) {
     const account = (
@@ -144,7 +170,8 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     const grossLoss = Math.abs(losses.reduce((sum, pnl) => sum + pnl, 0));
     const closedN = pnls.length;
     const median = closedN ? (closedN % 2 ? pnls[(closedN - 1) / 2] : (pnls[closedN / 2 - 1] + pnls[closedN / 2]) / 2) : null;
-    const quotes = new Map(paperTelemetrySnapshot().positions.map((quote) => [`${quote.strategy}:${quote.mint}`, quote]));
+    const quotes = new Map(telemetry.positions.map((quote) => [`${quote.strategy}:${quote.mint}`, quote]));
+    const bookTel = telemetry.books[strategy.id];
     const open: PaperPositionView[] = openRows.map((row) => {
       const price = sanePaperPrice(n(row.last_price_usd), n(row.last_liq), n(row.entry_price_usd));
       const markSol = price != null && solUsd ? (n(row.remaining_qty) * price) / solUsd : 0;
@@ -178,16 +205,20 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
         remainingQty: n(row.remaining_qty),
         costSol: costLeft,
         sizeSol: costLeft,
+        investedSol: n(row.cost_sol),
         markSol,
         unrealizedSol,
         unrealizedPct: costLeft > 0 ? (unrealizedSol / costLeft) * 100 : null,
         realizedSol: n(row.pnl_sol),
+        pnlSol: n(row.pnl_sol) + unrealizedSol,
+        pnlPct: n(row.cost_sol) > 0 ? ((n(row.pnl_sol) + unrealizedSol) / n(row.cost_sol)) * 100 : null,
         tookProfit,
         stopPriceUsd: entry * (1 - stopPct / 100),
         nextTargetUsd: nextMultiple == null ? null : entry * nextMultiple,
         trailStopUsd: tookProfit ? peak * (1 - trailPct / 100) : null,
         timeStopInMs: Math.max(0, holdMsFor(row.strategy, row.entry_age_ms == null ? null : n(row.entry_age_ms), cfg) - heldMs),
         quoteAgeMs,
+        quoteSource: quote?.source ?? (row.last_mark_at ? "last_mark" : null),
         stale: quote?.stale ?? (quoteAgeMs == null || quoteAgeMs > cfg.staleMs),
       };
     });
@@ -215,6 +246,8 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       whyNoTrades: paperWhyNoTrades(strategy.id),
       closed: closedN,
       open,
+      rejections: bookTel?.lastTick.rejections ?? {},
+      unavailable: bookTel?.lastTick.unavailable ?? {},
     });
   }
   const baselineReturn = strategies.find((row) => row.id === "baseline")?.returnPct ?? 0;
@@ -255,6 +288,48 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     createdAt: row.created_at,
   }));
 
+  const labels = new Map<string, string>(STRATEGIES.map((strategy) => [strategy.id, strategy.label]));
+  const closed = (
+    await db.all<{
+      id: string;
+      strategy: string;
+      mint: string;
+      symbol: string | null;
+      logo_url: string | null;
+      opened_at: string;
+      closed_at: string | null;
+      entry_price_usd: number;
+      last_price_usd: number | null;
+      cost_sol: number;
+      pnl_sol: number | null;
+      exit_reason: string | null;
+      exclude_from_stats: number | null;
+    }>(
+      "SELECT id, strategy, mint, symbol, logo_url, opened_at, closed_at, entry_price_usd, last_price_usd, cost_sol, pnl_sol, exit_reason, exclude_from_stats FROM paper_positions WHERE status = 'closed' ORDER BY closed_at DESC LIMIT $1",
+      [Math.min(200, Math.max(1, limit))],
+    )
+  ).map((row) => {
+    const cost = n(row.cost_sol);
+    const pnl = row.pnl_sol == null ? null : n(row.pnl_sol);
+    return {
+      id: row.id,
+      strategy: row.strategy,
+      book: labels.get(row.strategy) ?? row.strategy,
+      mint: row.mint,
+      symbol: row.symbol,
+      logoUrl: row.logo_url,
+      openedAt: row.opened_at,
+      closedAt: row.closed_at,
+      entryPriceUsd: n(row.entry_price_usd),
+      exitPriceUsd: row.last_price_usd == null ? null : n(row.last_price_usd),
+      costSol: cost,
+      pnlSol: pnl,
+      pnlPct: pnl != null && cost > 0 ? (pnl / cost) * 100 : null,
+      exitReason: row.exit_reason,
+      excludeFromStats: Number(row.exclude_from_stats ?? 0) === 1,
+    };
+  });
+
   const closedAll = strategies.reduce((sum, book) => sum + book.closed, 0);
   const winsAll = strategies.reduce((sum, book) => sum + (book.winRate == null ? 0 : book.winRate * book.closed), 0);
   const viennaDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -273,6 +348,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     runtime: paperRuntime(),
     strategies,
     trades,
+    closed,
     control: await readPaperControl(),
     summary: {
       equitySol: strategies.reduce((sum, book) => sum + book.equitySol, 0),
