@@ -30,9 +30,7 @@ const ORDER = [
   "manipulation",
   "smartmoney",
   "solana",
-  "push",
   "api.track",
-  "api.push",
 ];
 
 export default function StatusPage() {

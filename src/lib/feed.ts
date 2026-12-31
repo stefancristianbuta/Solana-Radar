@@ -26,7 +26,7 @@ import { evaluateQuality } from "./quality";
 import { telegramEligible } from "./rug";
 import { startTelegramScanPoller } from "./telegramScan";
 import { recordFeed } from "./history";
-import { alertFeed, enrichTokens, notifyWatchers } from "./signals";
+import { alertFeed, enrichTokens } from "./signals";
 import { recordFailure, recordSuccess, snapshotAll, timed } from "./telemetry/registry";
 import { log } from "./telemetry/log";
 import type { FeedPayload, RadarToken, TokenDetailPayload } from "./types";
@@ -307,7 +307,6 @@ export async function refreshFeed(): Promise<void> {
       live.byMint = new Map(refreshed.map((t) => [t.address, t]));
       void recordFeed(refreshed);
       void alertFeed(refreshed);
-      void notifyWatchers(refreshed);
       void import("./paper/engine")
         .then(({ tickPaper }) => tickPaper(refreshed, live.updatedAt))
         .catch(() => undefined);

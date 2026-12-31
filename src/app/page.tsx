@@ -29,14 +29,12 @@ export default function FeedPage() {
   const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULTS);
   const [openFilters, setOpenFilters] = useState(false);
-  const [stars, setStars] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(FILTER_KEY);
       if (saved) setFilters({ ...DEFAULTS, ...JSON.parse(saved) });
-      setStars(JSON.parse(localStorage.getItem("radar.watch.v1") || "[]"));
     } catch {
       // device storage optional
     }
@@ -169,17 +167,7 @@ export default function FeedPage() {
 
       <div className="space-y-3">
         {tokens.map((token, i) => (
-          <TokenCard
-            key={token.address}
-            token={token}
-            delay={i}
-            starred={stars.includes(token.address)}
-            onStar={() => {
-              const next = stars.includes(token.address) ? stars.filter((m) => m !== token.address) : [...stars, token.address];
-              setStars(next);
-              localStorage.setItem("radar.watch.v1", JSON.stringify(next));
-            }}
-          />
+          <TokenCard key={token.address} token={token} delay={i} />
         ))}
       </div>
       </div>
@@ -209,17 +197,7 @@ function Field({
   );
 }
 
-function TokenCard({
-  token,
-  delay,
-  starred,
-  onStar,
-}: {
-  token: RadarToken;
-  delay: number;
-  starred: boolean;
-  onStar: () => void;
-}) {
+function TokenCard({ token, delay }: { token: RadarToken; delay: number }) {
   const change = token.windows.h1.priceChangePct;
   return (
     <Link
@@ -241,18 +219,11 @@ function TokenCard({
         </div>
         <ScoreBadge score={token.score} />
       </div>
-      <div className="mt-2 flex items-center justify-between">
-        <button
-          onClick={(e) => {
-            e.preventDefault();
-            onStar();
-          }}
-          className="text-xs text-amber"
-        >
-          {starred ? "★ Watching" : "☆ Watch"}
-        </button>
-        {token.xMentions != null && <span className="text-[11px] text-white/45">X {token.xMentions}</span>}
-      </div>
+      {token.xMentions != null && (
+        <div className="mt-2 flex items-center justify-end">
+          <span className="text-[11px] text-white/45">X {token.xMentions}</span>
+        </div>
+      )}
       {(token.badges?.length ?? 0) > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
           {token.badges.slice(0, 3).map((badge) => (
