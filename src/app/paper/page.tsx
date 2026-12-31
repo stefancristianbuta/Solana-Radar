@@ -84,10 +84,8 @@ function exitTag(reason: string | null): string {
   }
 }
 
-function modeLabel(mode: string | undefined): string {
-  if (mode === "paused") return "Pauză";
-  if (mode === "stopped") return "Stop";
-  return "Active";
+function isRunning(mode: string | undefined, envDisabled?: boolean): boolean {
+  return !envDisabled && mode === "active";
 }
 
 export default function PaperPage() {
@@ -98,6 +96,8 @@ export default function PaperPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [optimisticMode, setOptimisticMode] = useState<"active" | "stopped" | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -134,15 +134,30 @@ export default function PaperPage() {
     return book === "all" ? rows : rows.filter((row) => row.strategy === book);
   }, [data, book]);
 
-  const requestControl = async (action: "pause" | "stop" | "resume") => {
+  const toggleControl = async () => {
+    if (busy) return;
+    const currentlyRunning = isRunning(optimisticMode ?? data?.control.mode, data?.control.envDisabled);
+    const action = currentlyRunning ? "stop" : "start";
+    const nextMode = action === "stop" ? "stopped" : "active";
+    setOptimisticMode(nextMode);
     setNotice(null);
-    const res = await fetch("/api/paper/control", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    const json = (await res.json()) as { error?: string };
-    setNotice(res.ok ? "Confirmă în Telegram. Nimic nu se schimbă până atunci." : json.error || "Request failed");
+    setBusy(true);
+    try {
+      const res = await fetch("/api/paper/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = (await res.json()) as { error?: string; control?: PaperPayload["control"] };
+      if (!res.ok || !json.control) throw new Error(json.error || "Request failed");
+      setData((prev) => (prev ? { ...prev, control: json.control! } : prev));
+      setOptimisticMode(null);
+    } catch (err) {
+      setOptimisticMode(null);
+      setNotice(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const control = data?.control;
@@ -151,7 +166,7 @@ export default function PaperPage() {
   const allTimePnl = data ? equity - starting : null;
   const todayPnl = data?.summary.realizedTodaySol ?? null;
   const usdBal = data?.solUsd != null ? equity * data.solUsd : null;
-  const mode = control?.envDisabled ? "stopped" : control?.mode;
+  const running = data ? isRunning(optimisticMode ?? control?.mode, control?.envDisabled) : true;
   const statsBooks = book === "all" ? data?.strategies ?? [] : (data?.strategies ?? []).filter((row) => row.id === book);
 
   return (
@@ -166,18 +181,20 @@ export default function PaperPage() {
             <div className="mt-1 font-mono text-[11px] tabular text-white/45">{usd(usdBal)}</div>
           </div>
           <div className="flex flex-col items-end gap-1.5">
-            <span
-              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                mode === "paused" ? "bg-amber/15 text-amber" : mode === "stopped" ? "bg-rose/20 text-rose" : "bg-mint/15 text-mint"
-              }`}
-            >
-              {modeLabel(mode)}
+            <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${running ? "bg-mint/15 text-mint" : "bg-rose/20 text-rose"}`}>
+              {running ? "Running" : "Stopped"}
             </span>
-            <div className="flex gap-1">
-              <Ctrl label="Pauză" onClick={() => void requestControl("pause")} />
-              <Ctrl label="Stop" tone="rose" onClick={() => void requestControl("stop")} />
-              <Ctrl label="Resume" tone="mint" onClick={() => void requestControl("resume")} />
+            <div className="text-right text-[10px] text-white/40">
+              {control?.envDisabled ? "PAPER_TRADING_ENABLED off" : control?.by ? `${control.by}` : "default"}
+              {control?.at ? ` · ${new Date(control.at).toLocaleString()}` : ""}
             </div>
+            <button
+              type="button"
+              className={`min-h-10 rounded-full px-4 text-[12px] font-semibold ${running ? "bg-rose/20 text-rose" : "bg-mint/15 text-mint"}`}
+              onClick={() => void toggleControl()}
+            >
+              {running ? "Stop" : "Start"}
+            </button>
           </div>
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[12px] tabular">
@@ -185,12 +202,9 @@ export default function PaperPage() {
           <Metric label="PnL" value={signedSol(allTimePnl, 3)} className={tone(allTimePnl)} />
           <Metric label="Open" value={data ? String(data.summary.openPositions) : "—"} />
         </div>
-        {(control?.pending || notice) && (
-          <p className="mt-1.5 text-[11px] text-amber-200">
-            {control?.pending ? `Așteaptă confirmarea Telegram pentru ${control.pending.action}.` : notice}
-          </p>
-        )}
+        {notice && <p className="mt-1.5 text-[11px] text-amber-200">{notice}</p>}
         {error && <p className="mt-1.5 text-[11px] text-rose">{error}</p>}
+        {data?.resetAt && <p className="mt-1 text-[10px] text-white/35">Reset at {new Date(data.resetAt).toLocaleString()}</p>}
       </header>
 
       <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto px-3 pb-1">
@@ -258,15 +272,6 @@ export default function PaperPage() {
         )}
       </section>
     </main>
-  );
-}
-
-function Ctrl({ label, onClick, tone: kind }: { label: string; onClick: () => void; tone?: "rose" | "mint" }) {
-  const cls = kind === "rose" ? "bg-rose/20 text-rose" : kind === "mint" ? "bg-mint/15 text-mint" : "bg-white/10 text-white";
-  return (
-    <button type="button" className={`min-h-10 rounded-full px-3 text-[11px] font-semibold ${cls}`} onClick={onClick}>
-      {label}
-    </button>
   );
 }
 

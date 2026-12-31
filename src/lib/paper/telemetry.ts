@@ -232,6 +232,13 @@ export async function loadPaperTelemetry(): Promise<void> {
   }
 }
 
+export async function resetPaperTelemetry(): Promise<void> {
+  const fresh = emptyState();
+  fresh.loaded = true;
+  g.__radarPaperTelemetry = fresh;
+  await savePaperTelemetry();
+}
+
 export async function savePaperTelemetry(): Promise<void> {
   const s = state();
   for (const strategy of STRATEGIES) {

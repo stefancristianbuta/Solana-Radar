@@ -87,7 +87,7 @@ export default function StatusPage() {
           )}
           {health.paper?.control && (
             <p className="mt-1 text-xs text-white/55">
-              Paper control {health.paper.control.mode}
+              Paper control {health.paper.control.mode === "active" ? "Running" : "Stopped"}
               {health.paper.control.envDisabled ? " · env kill switch" : ""}
               {health.paper.control.by ? ` · ${health.paper.control.by}` : ""}
               {health.paper.control.at ? ` · ${new Date(health.paper.control.at).toLocaleString()}` : ""}
