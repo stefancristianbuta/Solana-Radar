@@ -23,7 +23,7 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Detection snapshots store score inputs, flags, and rug risk for later backtests (`node scripts/backtest.mjs coins.csv`)
 - Optional Telegram alerts with one-tap contract copy, rug reasons in the message, a low-rug or soft-medium gate, a default cap of 6 alerts per hour across every alert type, a startup grace period, and a peaked-and-fading exit alert
 - Manipulation badges, smart-money flags, Helius live pump.fun detection
-- Watchlist, optional iPhone Web Push, saved filters, quick-buy links, optional X mention counts
+- Saved filters, quick-buy links, optional X mention counts
 
 ## Environment
 
@@ -53,7 +53,6 @@ Every feature below is optional. With no extra env vars the radar still runs, st
 | `PUBLIC_APP_URL` | Public origin for the Radar button in Telegram alerts |
 | `SMART_MONEY_WALLETS` | Comma-separated wallet addresses |
 | `X_BEARER_TOKEN` | X API bearer token for recent mention counts |
-| `VAPID_PUBLIC_KEY` `VAPID_PRIVATE_KEY` | Web Push keys. Generated and saved in the DB if unset |
 | `JUPITER_REFERRAL` `AXIOM_REFERRAL` `PHOTON_REFERRAL` `GMGN_REFERRAL` | Optional referral query params on buy links |
 | `QUALITY_*` | Quality-gate thresholds listed in `.env.example` |
 | `PAPER_TRADING_ENABLED` | Paper-trading kill switch. Default on |

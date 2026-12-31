@@ -12,7 +12,7 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  let data = { title: "Solana Radar", body: "Watchlist update", url: "/" };
+  let data = { title: "Solana Radar", body: "Radar update", url: "/" };
   try {
     data = { ...data, ...event.data.json() };
   } catch {

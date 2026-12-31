@@ -37,8 +37,6 @@ export function envFlags(): EnvFlag[] {
     { name: "PUBLIC_APP_URL", configured: set("PUBLIC_APP_URL"), feature: "Radar detail button in Telegram alerts" },
     { name: "SMART_MONEY_WALLETS", configured: set("SMART_MONEY_WALLETS"), feature: "Manual smart-money list" },
     { name: "X_BEARER_TOKEN", configured: set("X_BEARER_TOKEN"), feature: "X mention counts" },
-    { name: "VAPID_PUBLIC_KEY", configured: set("VAPID_PUBLIC_KEY"), feature: "Web Push public key" },
-    { name: "VAPID_PRIVATE_KEY", configured: set("VAPID_PRIVATE_KEY"), feature: "Web Push private key" },
     { name: "JUPITER_REFERRAL", configured: set("JUPITER_REFERRAL"), feature: "Jupiter referral" },
     { name: "AXIOM_REFERRAL", configured: set("AXIOM_REFERRAL"), feature: "Axiom referral" },
     { name: "PHOTON_REFERRAL", configured: set("PHOTON_REFERRAL"), feature: "Photon referral" },

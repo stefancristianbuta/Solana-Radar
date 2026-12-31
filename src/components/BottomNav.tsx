@@ -10,7 +10,6 @@ export function BottomNav() {
     { href: "/", label: "Radar" },
     { href: "/track", label: "Track" },
     { href: "/paper", label: "Paper" },
-    { href: "/watch", label: "Watch" },
     { href: "/status", label: "Status" },
   ];
   return (
