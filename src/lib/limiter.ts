@@ -174,19 +174,26 @@ export function schedule<T>(
   return promise;
 }
 
-const dexCalls: number[] = [];
+const dexGlobal = globalThis as typeof globalThis & { __radarDexCalls?: number[] };
+
+function dexCalls(): number[] {
+  if (!dexGlobal.__radarDexCalls) dexGlobal.__radarDexCalls = [];
+  return dexGlobal.__radarDexCalls;
+}
 
 export function noteDexCall(): void {
+  const calls = dexCalls();
   const now = Date.now();
-  dexCalls.push(now);
-  while (dexCalls.length && now - dexCalls[0] > 60_000) dexCalls.shift();
-  if (dexCalls.length > 240) dexCalls.splice(0, dexCalls.length - 240);
+  calls.push(now);
+  while (calls.length && now - calls[0] > 60_000) calls.shift();
+  if (calls.length > 240) calls.splice(0, calls.length - 240);
 }
 
 export function dexCallsLastMinute(): number {
+  const calls = dexCalls();
   const now = Date.now();
-  while (dexCalls.length && now - dexCalls[0] > 60_000) dexCalls.shift();
-  return dexCalls.length;
+  while (calls.length && now - calls[0] > 60_000) calls.shift();
+  return calls.length;
 }
 
 export function dexscreenerPausedMs(): number {
