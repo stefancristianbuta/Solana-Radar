@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
     "lint": "next lint",
-    "test": "node scripts/check-english-ui.mjs && node --experimental-strip-types --import ./scripts/register-ts.mjs --test src/lib/paper/telemetry.test.ts src/lib/paper/control.test.ts src/lib/paper/reset.test.ts src/lib/paper/reset-manual.test.ts src/lib/paper/lease.test.ts src/lib/paper/prices.test.ts src/lib/paper/reset-retry.test.ts src/lib/paper/quotes.test.ts src/lib/paper/antirug.test.ts src/lib/merge.antirug.test.ts"
+    "test": "node scripts/check-english-ui.mjs && node --experimental-strip-types --import ./scripts/register-ts.mjs --test src/lib/paper/telemetry.test.ts src/lib/paper/control.test.ts src/lib/paper/reset.test.ts src/lib/paper/reset-manual.test.ts src/lib/paper/lease.test.ts src/lib/paper/prices.test.ts src/lib/paper/reset-retry.test.ts src/lib/paper/quotes.test.ts src/lib/paper/executor.test.ts src/lib/paper/antirug.test.ts src/lib/merge.antirug.test.ts"
   },
   "dependencies": {
     "next": "^15.3.5",
