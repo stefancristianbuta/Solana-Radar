@@ -106,11 +106,22 @@ function id(prefix: string): string {
 
 export async function paperDb() {
   const db = await getDb();
-  return {
-    all: db.all.bind(db),
+  const wrap = (session: { all: typeof db.all; run: typeof db.run }) => ({
+    all: session.all.bind(session),
     run: async (sql: string, params?: (string | number | null)[]) => {
       try {
-        await db.run(sql, params);
+        await session.run(sql, params);
+      } catch (err) {
+        noteDbWriteError(err);
+        throw err;
+      }
+    },
+  });
+  return {
+    ...wrap(db),
+    transaction: async <T>(work: (tx: ReturnType<typeof wrap>) => Promise<T>): Promise<T> => {
+      try {
+        return await db.transaction((session) => work(wrap(session)));
       } catch (err) {
         noteDbWriteError(err);
         throw err;
@@ -189,8 +200,8 @@ async function recordTrade(row: {
   slippageBps: number;
   pnlSol: number | null;
   strategyVersion: string | null;
-}): Promise<void> {
-  const db = await paperDb();
+}, dbOverride?: Awaited<ReturnType<typeof paperDb>>): Promise<void> {
+  const db = dbOverride ?? await paperDb();
   await db.run(
     `INSERT INTO paper_trades (
       id, strategy, mint, symbol, logo_url, side, reason, price_usd, sol_amount, token_amount, fee_sol, slippage_bps, pnl_sol, created_at, strategy_version
