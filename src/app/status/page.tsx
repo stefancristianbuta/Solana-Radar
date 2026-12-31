@@ -25,6 +25,8 @@ const ORDER = [
   "telegram",
   "telegram.poll",
   "api.scan",
+  "paper",
+  "api.paper",
   "manipulation",
   "smartmoney",
   "solana",
@@ -76,6 +78,14 @@ export default function StatusPage() {
             Uptime {Math.round(health.uptimeSec / 60)}m · {health.tokenCount} tokens · feed{" "}
             {health.feedUpdatedAt ? new Date(health.feedUpdatedAt).toLocaleTimeString() : "pending"}
           </p>
+          {health.paper && (
+            <p className="mt-2 text-xs text-white/45">
+              Paper {health.paper.enabled ? "on" : "off"} · {health.paper.openPositions} open · {health.paper.trades} trades
+              {health.paper.lastTickAt ? ` · tick ${new Date(health.paper.lastTickAt).toLocaleTimeString()}` : ""}
+              {health.paper.lastError ? ` · ${health.paper.lastError}` : ""}
+            </p>
+          )}
+          {health.paper?.telemetry ? <PaperTelemetry data={health.paper.telemetry} /> : null}
         </section>
       )}
 
@@ -124,6 +134,70 @@ export default function StatusPage() {
         })}
       </div>
     </main>
+  );
+}
+
+function PaperTelemetry({ data }: { data: unknown }) {
+  const telemetry = data as {
+    labels: { sinceBoot: string; allTime: string; lastTick: string };
+    lastTickAt: string | null;
+    lastTickMs: number | null;
+    stalePositions: number;
+    absurdRejected: { sinceBoot: number; allTime: number };
+    staleRejected: { sinceBoot: number; allTime: number };
+    dbWriteErrors: { sinceBoot: number; allTime: number };
+    telegramOk: { sinceBoot: number; allTime: number };
+    telegramFail: { sinceBoot: number; allTime: number };
+    lastError: string | null;
+    degradedReasons: string[];
+    status: string;
+    positions: { strategy: string; symbol: string | null; mint: string; quoteAgeMs: number | null; source: string; stale: boolean }[];
+    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number> }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; whyNoTrades: string | null }>;
+  };
+  return (
+    <div className="mt-3 space-y-2 text-xs text-white/60">
+      <p>
+        Paper module {telemetry.status}. Last tick {telemetry.lastTickAt ? new Date(telemetry.lastTickAt).toLocaleTimeString() : "none"}
+        {telemetry.lastTickMs != null ? ` · ${Math.round(telemetry.lastTickMs)} ms` : ""}. Stale positions {telemetry.stalePositions}.
+      </p>
+      <p className="text-white/40">
+        Counters: last tick, since boot ({telemetry.labels.sinceBoot}), and all time ({telemetry.labels.allTime}).
+      </p>
+      {telemetry.degradedReasons.length > 0 && <p className="text-amber-200">{telemetry.degradedReasons.join(" · ")}</p>}
+      {telemetry.lastError && <p className="text-rose">{telemetry.lastError}</p>}
+      <p>
+        Absurd quotes rejected {telemetry.absurdRejected.sinceBoot} boot / {telemetry.absurdRejected.allTime} all-time. Stale exits{" "}
+        {telemetry.staleRejected.sinceBoot} / {telemetry.staleRejected.allTime}. DB write errors {telemetry.dbWriteErrors.sinceBoot} /{" "}
+        {telemetry.dbWriteErrors.allTime}. Telegram ok {telemetry.telegramOk.sinceBoot} fail {telemetry.telegramFail.sinceBoot} since boot.
+      </p>
+      {Object.entries(telemetry.books).map(([book, stats]) => (
+        <div key={book} className="rounded-2xl bg-white/5 p-2">
+          <div className="font-semibold text-white/80">
+            {book}: {stats.lastTick.candidates} candidates, {stats.lastTick.entries} entries last tick, {stats.sinceBoot.entries} entries since boot
+          </div>
+          <div className="mt-1 text-white/45">
+            Rejected:{" "}
+            {Object.entries(stats.lastTick.rejections)
+              .map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`)
+              .join(" · ") || "none"}
+          </div>
+          <div className="text-white/45">
+            Exits since boot:{" "}
+            {Object.entries(stats.sinceBoot.exits)
+              .map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`)
+              .join(" · ") || "none"}
+          </div>
+          {stats.whyNoTrades && <div className="mt-1 text-amber-200/80">{stats.whyNoTrades}</div>}
+        </div>
+      ))}
+      {telemetry.positions.map((position) => (
+        <div key={`${position.strategy}-${position.mint}`} className={position.stale ? "text-rose" : "text-white/45"}>
+          {position.strategy} {position.symbol || position.mint.slice(0, 4)} · quote {position.quoteAgeMs == null ? "unknown" : `${Math.round(position.quoteAgeMs / 1000)}s`} ·{" "}
+          {position.source}
+          {position.stale ? " · stale" : ""}
+        </div>
+      ))}
+    </div>
   );
 }
 

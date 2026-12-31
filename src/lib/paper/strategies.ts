@@ -1,0 +1,201 @@
+import { isEarlyCoin } from "../history";
+import type { RadarToken, WindowStats } from "../types";
+import type { PaperConfig } from "./config";
+
+export type StrategyId = "baseline" | "safe" | "momentum" | "survivor" | "organic" | "desk";
+
+export interface StrategyDef {
+  id: StrategyId;
+  label: string;
+  summary: string;
+}
+
+export const STRATEGIES: StrategyDef[] = [
+  {
+    id: "baseline",
+    label: "Baseline",
+    summary: "Control book. Buys coins that only clear the hard red-flag filter, at a smaller size.",
+  },
+  {
+    id: "safe",
+    label: "Safe",
+    summary: "Score 70+, rug low or medium, liquidity at least $10k, top 10 holders under 25%.",
+  },
+  {
+    id: "momentum",
+    label: "Momentum",
+    summary: "Confirmed buy pressure: 80% buys, volume at least 60% of market cap, 3x volume spike, age under 6h.",
+  },
+  {
+    id: "survivor",
+    label: "Survivor",
+    summary: "Delayed entry. Coins about 6h or older, still liquid and trading, score 60+.",
+  },
+  {
+    id: "organic",
+    label: "Organic",
+    summary: "Real-trader tape, not bot or wash flow, rug risk low only.",
+  },
+  {
+    id: "desk",
+    label: "Desk",
+    summary: "Public desk rules on pump.fun coins aged 10-60 minutes. Missing bundle, sniper, or prior-rug data is a kill.",
+  },
+];
+
+export function hardPaperFlags(token: RadarToken): string[] {
+  const flags: string[] = [];
+  const liq = token.liquidityUsd ?? 0;
+  const badges = new Set((token.badges ?? []).map((badge) => badge.id));
+  if (token.safety.rugged) flags.push("LP pulled");
+  if (liq < 500) flags.push("Zero or dead liquidity");
+  if (token.safety.mintAuthorityRevoked === false) flags.push("Mint authority active");
+  if (token.safety.freezeAuthorityRevoked === false) flags.push("Freeze authority active");
+  if (badges.has("dev-history") || token.safety.creatorFlags.some((flag) => /mint/i.test(flag))) {
+    flags.push("Dev mint flag");
+  }
+  if (token.safety.lpLockedPct != null && token.safety.lpLockedPct < 5 && liq < 5_000) flags.push("LP pulled");
+  return [...new Set(flags)];
+}
+
+function buyShare(window: WindowStats): number | null {
+  const total = (window.buys ?? 0) + (window.sells ?? 0);
+  if (total <= 0) return null;
+  return window.buys / total;
+}
+
+function mcapOf(token: RadarToken): number {
+  return token.marketCap ?? token.fdv ?? 0;
+}
+
+export function momentumConfirmed(token: RadarToken, cfg: PaperConfig): boolean {
+  if (token.ageMs == null || token.ageMs < cfg.momentumMinAgeMs || token.ageMs > cfg.maxAgeMs) return false;
+  const m5 = token.windows.m5;
+  const h1 = token.windows.h1;
+  const share = buyShare(m5.buys + m5.sells >= 4 ? m5 : h1);
+  if (share == null || share < cfg.momentumBuyShare) return false;
+  const mcap = mcapOf(token);
+  if (mcap <= 0 || h1.volumeUsd / mcap < cfg.momentumVolMcap) return false;
+  const baseline = h1.volumeUsd / 12;
+  if (baseline <= 0 || m5.volumeUsd < baseline * cfg.momentumSpike) return false;
+  return true;
+}
+
+export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: PaperConfig, burned?: Set<string>): string | null {
+  const liq = token.liquidityUsd ?? 0;
+  if (token.priceUsd == null || token.priceUsd <= 0) return "missing_data";
+  if (token.liquidityUsd == null) return "missing_data";
+  if (liq < 500) return "liquidity";
+  if (token.ageMs == null) return "missing_data";
+  if (!isEarlyCoin(token)) return "too_old";
+  if (!token.safety.sources.includes("rugcheck")) return "missing_data";
+  if (token.safety.mintAuthorityRevoked == null || token.safety.freezeAuthorityRevoked == null) return "missing_data";
+  const hard = hardPaperFlags(token);
+  if (hard.some((flag) => flag === "LP pulled" || flag === "Zero or dead liquidity")) return "liquidity";
+  if (hard.length) return "risk";
+
+  if (id === "baseline") return null;
+
+  if (id === "desk") return deskRejectReason(token, cfg, burned);
+
+  if (id === "safe") {
+    if (token.score < cfg.safeMinScore) return "score_too_low";
+    if (token.rugRisk !== "low" && token.rugRisk !== "med") return "risk";
+    if (liq < cfg.safeMinLiq) return "liquidity";
+    const top10 = token.safety.top10HolderPct;
+    if (top10 == null || top10 >= cfg.safeMaxTop10) return "top10";
+    if (token.ageMs != null && token.ageMs > cfg.maxAgeMs) return "too_old";
+    return null;
+  }
+
+  if (id === "momentum") {
+    if (token.score < cfg.momentumMinScore) return "score_too_low";
+    if (token.ageMs == null) return "no_momentum_data";
+    if (token.ageMs < cfg.momentumMinAgeMs) return "too_young";
+    if (token.ageMs > cfg.maxAgeMs) return "too_old";
+    const m5 = token.windows.m5;
+    const h1 = token.windows.h1;
+    const window = m5.buys + m5.sells >= 4 ? m5 : h1;
+    const trades = (window.buys ?? 0) + (window.sells ?? 0);
+    const mcap = mcapOf(token);
+    if (trades <= 0 || mcap <= 0 || h1.volumeUsd <= 0) return "no_momentum_data";
+    if (!momentumConfirmed(token, cfg)) return "no_momentum_data";
+    return null;
+  }
+
+  if (id === "survivor") {
+    if (token.ageMs == null || token.ageMs < cfg.survivorMinAgeMs) return "too_young";
+    if (token.score < cfg.survivorMinScore) return "score_too_low";
+    if (liq < cfg.survivorMinLiq) return "liquidity";
+    const stillTrading = (token.windows.h1.volumeUsd ?? 0) > 0 || (token.windows.m5.buys + token.windows.m5.sells) > 0;
+    if (!stillTrading) return "no_momentum_data";
+    return null;
+  }
+
+  if (token.rugRisk !== "low") return "risk";
+  if (!token.heuristics.realTraderLike || token.heuristics.botLike || token.heuristics.washLike) return "risk";
+  if (liq < 8_000) return "liquidity";
+  if (token.ageMs != null && token.ageMs > cfg.maxAgeMs) return "too_old";
+  return null;
+}
+
+export function deskMissingField(token: RadarToken): string | null {
+  if (!token.creator) return "creator";
+  if (token.safety.creatorBalancePct == null) return "dev_hold";
+  if (token.safety.top10HolderPct == null && !(token.topHolders ?? []).length) return "top10";
+  if (token.holdersCount == null) return "holders";
+  if (token.safety.rugged == null) return "rugged";
+  if (token.safety.mintAuthorityRevoked == null || token.safety.freezeAuthorityRevoked == null) return "authorities";
+  if (!(token.safety.risks ?? []).length && token.safety.riskScore == null) return "honeypot";
+  return "prior_rugs_bundles_snipers";
+}
+
+export function deskRejectReason(token: RadarToken, cfg: PaperConfig, burned?: Set<string>): string | null {
+  const platform = `${token.launchPlatform ?? ""} ${token.dexId ?? ""} ${token.dexLabel ?? ""}`.toLowerCase();
+  const pump = platform.includes("pump") || token.address.endsWith("pump");
+  if (!pump) return "not_pump";
+  if (token.ageMs == null) return "missing_data";
+  if (token.ageMs < cfg.deskMinAgeMs) return "too_young";
+  if (token.ageMs > cfg.deskMaxAgeMs) return "too_old";
+  if (deskMissingField(token)) return "missing_data";
+  if (token.creator && burned?.has(token.creator)) return "burned_dev";
+  if (token.safety.rugged) return "risk";
+  if (token.safety.mintAuthorityRevoked === false || token.safety.freezeAuthorityRevoked === false) return "risk";
+  if ((token.safety.risks ?? []).some((risk) => /honeypot/i.test(`${risk.name} ${risk.description ?? ""}`))) return "risk";
+  if ((token.holdersCount ?? 0) < 50) return "risk";
+  if ((token.safety.creatorBalancePct ?? 0) > 10) return "risk";
+  const top10 = top10ExcludingCurve(token);
+  if (top10 == null) return "missing_data";
+  if (top10 > 40) return "top10";
+  return null;
+}
+
+function top10ExcludingCurve(token: RadarToken): number | null {
+  const holders = token.topHolders ?? [];
+  if (!holders.length) return token.graduated ? token.safety.top10HolderPct : null;
+  const curveKnown = token.graduated === true;
+  if (!curveKnown) return null;
+  return holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0);
+}
+
+export function strategyWants(id: StrategyId, token: RadarToken, cfg: PaperConfig): boolean {
+  return strategyRejectReason(id, token, cfg) == null;
+}
+
+export function rankCandidate(token: RadarToken): number {
+  const organic = token.heuristics.realTraderLike ? 8 : 0;
+  const early = token.ageMs != null && token.ageMs <= 2 * 3_600_000 ? 6 : 0;
+  return token.score + organic + early + Math.min(10, (token.liquidityUsd ?? 0) / 5_000);
+}
+
+export function positionSolFor(id: StrategyId, cfg: PaperConfig, equitySol?: number): number {
+  if (id === "desk") return Math.max(0, (equitySol ?? cfg.startingSol) * (cfg.deskSizePct / 100));
+  return id === "baseline" ? cfg.baselinePositionSol : cfg.positionSol;
+}
+
+export function holdMsFor(id: string, entryAgeMs: number | null, cfg: PaperConfig): number {
+  if (id === "desk") return cfg.deskHoldMs;
+  if (id === "survivor") return cfg.survivorHoldMs;
+  if (entryAgeMs == null || entryAgeMs < cfg.survivorMinAgeMs) return cfg.earlyHoldMs;
+  return cfg.earlyHoldMs;
+}

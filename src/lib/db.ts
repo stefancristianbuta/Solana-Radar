@@ -96,6 +96,63 @@ const MIGRATIONS = [
    WHERE mcap_at_detection > 0
      AND peak_mcap > mcap_at_detection * 50
      AND (current_liq IS NULL OR current_liq < 1000)`,
+  `CREATE TABLE IF NOT EXISTS paper_accounts (
+    strategy TEXT PRIMARY KEY,
+    cash_sol REAL NOT NULL,
+    starting_sol REAL NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS paper_positions (
+    id TEXT PRIMARY KEY,
+    strategy TEXT NOT NULL,
+    mint TEXT NOT NULL,
+    symbol TEXT,
+    logo_url TEXT,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT,
+    entry_price_usd REAL NOT NULL,
+    entry_liq REAL,
+    qty_tokens REAL NOT NULL,
+    cost_sol REAL NOT NULL,
+    remaining_qty REAL NOT NULL,
+    peak_price_usd REAL,
+    took_profit INTEGER NOT NULL DEFAULT 0,
+    last_price_usd REAL,
+    last_liq REAL,
+    last_mark_at TEXT,
+    status TEXT NOT NULL,
+    exit_reason TEXT,
+    pnl_sol REAL,
+    UNIQUE (strategy, mint)
+  )`,
+  `CREATE TABLE IF NOT EXISTS paper_trades (
+    id TEXT PRIMARY KEY,
+    strategy TEXT NOT NULL,
+    mint TEXT NOT NULL,
+    symbol TEXT,
+    logo_url TEXT,
+    side TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    price_usd REAL,
+    sol_amount REAL NOT NULL,
+    token_amount REAL NOT NULL,
+    fee_sol REAL NOT NULL,
+    slippage_bps REAL NOT NULL,
+    pnl_sol REAL,
+    created_at TEXT NOT NULL
+  )`,
+  `ALTER TABLE paper_positions ADD COLUMN peak_liq REAL`,
+  `ALTER TABLE paper_positions ADD COLUMN ladder_step INTEGER`,
+  `ALTER TABLE paper_positions ADD COLUMN entry_age_ms REAL`,
+  `ALTER TABLE paper_accounts ADD COLUMN peak_equity REAL`,
+  `ALTER TABLE paper_accounts ADD COLUMN max_drawdown REAL`,
+  `ALTER TABLE paper_positions ADD COLUMN creator TEXT`,
+  `CREATE TABLE IF NOT EXISTS paper_burned_devs (
+    wallet TEXT PRIMARY KEY,
+    mint TEXT,
+    burned_at TEXT NOT NULL,
+    reason TEXT
+  )`,
 ];
 
 const g = globalThis as typeof globalThis & {

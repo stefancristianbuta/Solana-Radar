@@ -1,4 +1,5 @@
 import type { ModuleHealth, ModuleId, ModuleStatus } from "../types";
+import { paperTelemetrySnapshot } from "../paper/telemetry";
 import { log } from "./log";
 
 export const MODULES: ModuleId[] = [
@@ -34,6 +35,8 @@ export const MODULES: ModuleId[] = [
   "api.push",
   "api.watch",
   "api.scan",
+  "paper",
+  "api.paper",
 ];
 
 interface ModuleState {
@@ -95,7 +98,9 @@ function store(): Map<ModuleId, ModuleState> {
                   ? Boolean(process.env.SMART_MONEY_WALLETS)
                   : id === "metaplex"
                     ? false
-                    : true;
+                    : id === "paper"
+                      ? !["0", "false", "no", "off"].includes((process.env.PAPER_TRADING_ENABLED || "true").toLowerCase())
+                      : true;
       g.__radarTelemetry.set(id, empty(id, enabled));
     }
   }
@@ -179,7 +184,7 @@ export function recordFailure(
   });
 }
 
-const ON_DEMAND = new Set<ModuleId>(["logos", "carbium", "db", "telegram", "api.logo", "api.token", "api.track", "api.push", "api.scan"]);
+const ON_DEMAND = new Set<ModuleId>(["logos", "carbium", "db", "telegram", "api.logo", "api.token", "api.track", "api.push", "api.scan", "api.paper"]);
 
 function deriveStatus(s: ModuleState): ModuleStatus {
   if (!s.enabled) return "disabled";
@@ -205,6 +210,18 @@ function deriveStatus(s: ModuleState): ModuleStatus {
 
 export function snapshotModule(id: ModuleId): ModuleHealth {
   const s = state(id);
+  if (id === "paper") {
+    const paper = paperTelemetrySnapshot();
+    const base = snapshotModuleBase(s);
+    if (paper.status === "degraded" || paper.status === "disabled") {
+      return { ...base, status: paper.status, lastError: paper.lastError ?? base.lastError };
+    }
+    return base;
+  }
+  return snapshotModuleBase(s);
+}
+
+function snapshotModuleBase(s: ModuleState): ModuleHealth {
   const lookups = s.cacheHits + s.cacheMisses;
   return {
     id: s.id,
@@ -278,6 +295,55 @@ export function prometheusMetrics(): string {
   lines.push("# HELP solana_radar_uptime_seconds Process uptime");
   lines.push("# TYPE solana_radar_uptime_seconds gauge");
   lines.push(`solana_radar_uptime_seconds ${(Date.now() - startedAt()) / 1000}`);
+  const paper = (globalThis as typeof globalThis & {
+    __radarPaperRuntime?: { enabled: boolean; openPositions: number; trades: number; lastTickAt: string | null };
+  }).__radarPaperRuntime;
+  lines.push("# HELP solana_radar_paper_enabled 1 if paper trading is enabled");
+  lines.push("# TYPE solana_radar_paper_enabled gauge");
+  lines.push(`solana_radar_paper_enabled ${paper?.enabled === false ? 0 : 1}`);
+  lines.push("# HELP solana_radar_paper_open_positions Open paper positions");
+  lines.push("# TYPE solana_radar_paper_open_positions gauge");
+  lines.push(`solana_radar_paper_open_positions ${paper?.openPositions ?? 0}`);
+  lines.push("# HELP solana_radar_paper_trades_total Paper trades recorded");
+  lines.push("# TYPE solana_radar_paper_trades_total counter");
+  lines.push(`solana_radar_paper_trades_total ${paper?.trades ?? 0}`);
+  lines.push("# HELP solana_radar_paper_last_tick_seconds Unix time of the last paper tick");
+  lines.push("# TYPE solana_radar_paper_last_tick_seconds gauge");
+  lines.push(`solana_radar_paper_last_tick_seconds ${paper?.lastTickAt ? Date.parse(paper.lastTickAt) / 1000 : 0}`);
+  const detail = paperTelemetrySnapshot();
+  lines.push("# HELP solana_radar_paper_tick_duration_ms Last paper tick duration");
+  lines.push("# TYPE solana_radar_paper_tick_duration_ms gauge");
+  lines.push(`solana_radar_paper_tick_duration_ms ${detail.lastTickMs ?? 0}`);
+  lines.push("# HELP solana_radar_paper_stale_positions Open paper positions priced on stale data");
+  lines.push("# TYPE solana_radar_paper_stale_positions gauge");
+  lines.push(`solana_radar_paper_stale_positions ${detail.stalePositions}`);
+  lines.push(`solana_radar_paper_absurd_rejected_total{window="since_boot"} ${detail.absurdRejected.sinceBoot}`);
+  lines.push(`solana_radar_paper_absurd_rejected_total{window="all_time"} ${detail.absurdRejected.allTime}`);
+  lines.push(`solana_radar_paper_stale_rejected_total{window="since_boot"} ${detail.staleRejected.sinceBoot}`);
+  lines.push(`solana_radar_paper_stale_rejected_total{window="all_time"} ${detail.staleRejected.allTime}`);
+  lines.push(`solana_radar_paper_db_write_errors_total{window="since_boot"} ${detail.dbWriteErrors.sinceBoot}`);
+  lines.push(`solana_radar_paper_db_write_errors_total{window="all_time"} ${detail.dbWriteErrors.allTime}`);
+  lines.push(`solana_radar_paper_telegram_ok_total{window="since_boot"} ${detail.telegramOk.sinceBoot}`);
+  lines.push(`solana_radar_paper_telegram_fail_total{window="since_boot"} ${detail.telegramFail.sinceBoot}`);
+  lines.push(`solana_radar_paper_telegram_ok_total{window="all_time"} ${detail.telegramOk.allTime}`);
+  lines.push(`solana_radar_paper_telegram_fail_total{window="all_time"} ${detail.telegramFail.allTime}`);
+  for (const [book, stats] of Object.entries(detail.books)) {
+    lines.push(`solana_radar_paper_candidates{book="${book}",window="last_tick"} ${stats.lastTick.candidates}`);
+    lines.push(`solana_radar_paper_entries{book="${book}",window="last_tick"} ${stats.lastTick.entries}`);
+    lines.push(`solana_radar_paper_entries{book="${book}",window="since_boot"} ${stats.sinceBoot.entries}`);
+    lines.push(`solana_radar_paper_entries{book="${book}",window="all_time"} ${stats.allTime.entries}`);
+    for (const [reason, count] of Object.entries(stats.lastTick.rejections)) {
+      lines.push(`solana_radar_paper_rejections{book="${book}",reason="${reason}",window="last_tick"} ${count}`);
+    }
+    for (const [reason, count] of Object.entries(stats.sinceBoot.exits)) {
+      lines.push(`solana_radar_paper_exits{book="${book}",reason="${reason}",window="since_boot"} ${count}`);
+    }
+  }
+  for (const position of detail.positions) {
+    lines.push(
+      `solana_radar_paper_quote_age_ms{book="${position.strategy}",mint="${position.mint}",source="${position.source}",stale="${position.stale ? 1 : 0}"} ${position.quoteAgeMs ?? -1}`,
+    );
+  }
   return lines.join("\n") + "\n";
 }
 

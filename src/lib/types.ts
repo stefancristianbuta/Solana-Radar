@@ -33,7 +33,9 @@ export type ModuleId =
   | "api.track"
   | "api.push"
   | "api.watch"
-  | "api.scan";
+  | "api.scan"
+  | "paper"
+  | "api.paper";
 
 export type ModuleStatus = "ok" | "degraded" | "down" | "disabled" | "idle";
 
@@ -238,4 +240,12 @@ export interface HealthPayload {
   limiter: Record<string, { queued: number; pausedMs: number; tokens: number }>;
   cache: { entries: number; maxEntries: number };
   memory: { rss: number; heapUsed: number; heapTotal: number };
+  paper: {
+    enabled: boolean;
+    openPositions: number;
+    trades: number;
+    lastTickAt: string | null;
+    lastError: string | null;
+    telemetry?: unknown;
+  };
 }

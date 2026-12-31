@@ -308,6 +308,9 @@ export async function refreshFeed(): Promise<void> {
       void recordFeed(refreshed);
       void alertFeed(refreshed);
       void notifyWatchers(refreshed);
+      void import("./paper/engine")
+        .then(({ tickPaper }) => tickPaper(refreshed, live.updatedAt))
+        .catch(() => undefined);
     });
   } catch (err) {
     recordFailure("feed", err, { latencyMs: Date.now() - t0 });
