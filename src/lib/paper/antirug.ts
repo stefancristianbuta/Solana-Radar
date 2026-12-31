@@ -202,11 +202,15 @@ export async function preEntryAntiRugCheck(
   try {
     const fetched = await fetchPositionQuotes([view.address], { fresh: true });
     const quote = fetched.quotes.get(view.address);
-    if (quote?.liquidityUsd != null) view.liquidityUsd = quote.liquidityUsd;
-    if (quote?.marketCap != null) view.marketCap = quote.marketCap;
-    if (quote?.priceUsd != null) view.priceUsd = quote.priceUsd;
+    // Never enter using cached candidate price/liquidity when the fresh market check failed.
+    if (!quote || quote.priceUsd == null || quote.liquidityUsd == null) {
+      return { reason: "missing_data", view };
+    }
+    view.priceUsd = quote.priceUsd;
+    view.liquidityUsd = quote.liquidityUsd;
+    if (quote.marketCap != null) view.marketCap = quote.marketCap;
   } catch {
-    // Keep the candidate's last known liquidity if the quote refresh fails.
+    return { reason: "missing_data", view };
   }
   if (id === "desk") {
     const missing = deskFailClosedReason(view);
