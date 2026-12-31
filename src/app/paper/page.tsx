@@ -439,7 +439,7 @@ function BookStats({ strategy }: { strategy: PaperStrategyView }) {
       )}
       {skipped.length > 0 && (
         <p className="mt-1 text-[10px] leading-4 text-white/30">
-          skipped {skipped.map(([field, count]) => `${field.replaceAll("_", " ")} ${count}`).join(" · ")}
+          unavailable_field_ignored {skipped.map(([field, count]) => `${field} ${count}`).join(" · ")}
         </p>
       )}
     </div>

@@ -186,9 +186,9 @@ function PaperTelemetry({ data }: { data: unknown }) {
             {book}: {stats.lastTick.candidates} candidates, {stats.lastTick.entries} entries last tick, {stats.sinceBoot.entries} entries since boot
           </div>
           <div className="mt-1 text-white/45">
-            Unavailable ignored:{" "}
+            unavailable_field_ignored:{" "}
             {Object.entries(stats.lastTick.unavailable ?? {})
-              .map(([field, count]) => `${field.replaceAll("_", " ")} ${count}`)
+              .map(([field, count]) => `${field} ${count}`)
               .join(" · ") || "none"}
           </div>
           <div className="mt-1 text-white/45">

@@ -80,9 +80,76 @@ function emptyBook(): BookCounters {
   return { candidates: 0, entries: 0, rejections: {}, exits: {}, unavailable: {} };
 }
 
+function emptyStored(): StoredAllTime {
+  const books: Record<string, BookCounters> = {};
+  for (const strategy of STRATEGIES) books[strategy.id] = emptyBook();
+  return {
+    books,
+    absurdRejected: 0,
+    staleRejected: 0,
+    staleWriteOffs: 0,
+    confirmedRugs: 0,
+    dbWriteErrors: 0,
+    telegramOk: 0,
+    telegramFail: 0,
+  };
+}
+
+function asCount(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function copyCounts(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const n = Number(value);
+    if (Number.isFinite(n)) out[key] = n;
+  }
+  return out;
+}
+
+export function normalizeBookCounters(raw: unknown): BookCounters {
+  const row = raw && typeof raw === "object" ? (raw as Partial<BookCounters>) : {};
+  return {
+    candidates: asCount(row.candidates),
+    entries: asCount(row.entries),
+    rejections: copyCounts(row.rejections),
+    exits: copyCounts(row.exits),
+    unavailable: copyCounts(row.unavailable),
+  };
+}
+
+export function mergeStoredTelemetry(parsed: unknown): StoredAllTime {
+  const merged = emptyStored();
+  if (!parsed || typeof parsed !== "object") return merged;
+  const row = parsed as Partial<StoredAllTime> & { books?: Record<string, unknown> };
+  const books = row.books && typeof row.books === "object" ? row.books : {};
+  for (const strategy of STRATEGIES) {
+    merged.books[strategy.id] = normalizeBookCounters(books[strategy.id]);
+  }
+  merged.absurdRejected = asCount(row.absurdRejected);
+  merged.staleRejected = asCount(row.staleRejected);
+  merged.staleWriteOffs = asCount(row.staleWriteOffs);
+  merged.confirmedRugs = asCount(row.confirmedRugs);
+  merged.dbWriteErrors = asCount(row.dbWriteErrors);
+  merged.telegramOk = asCount(row.telegramOk);
+  merged.telegramFail = asCount(row.telegramFail);
+  return merged;
+}
+
+function ensureBook(book: BookCounters): BookCounters {
+  book.candidates = asCount(book.candidates);
+  book.entries = asCount(book.entries);
+  if (!book.rejections) book.rejections = {};
+  if (!book.exits) book.exits = {};
+  if (!book.unavailable) book.unavailable = {};
+  return book;
+}
+
 function emptyState() {
   const books: Record<string, BookState> = {};
-  const storedBooks: Record<string, BookCounters> = {};
   for (const strategy of STRATEGIES) {
     books[strategy.id] = {
       sinceBoot: emptyBook(),
@@ -91,7 +158,6 @@ function emptyState() {
       lastEntryAt: null,
       whyNoTrades: null,
     };
-    storedBooks[strategy.id] = emptyBook();
   }
   return {
     loaded: false,
@@ -105,7 +171,7 @@ function emptyState() {
     dbBoot: 0,
     tgOkBoot: 0,
     tgFailBoot: 0,
-    allTime: { books: storedBooks, absurdRejected: 0, staleRejected: 0, staleWriteOffs: 0, confirmedRugs: 0, dbWriteErrors: 0, telegramOk: 0, telegramFail: 0 },
+    allTime: emptyStored(),
     books,
     positions: [] as PositionQuote[],
   };
@@ -116,16 +182,20 @@ function state() {
   return g.__radarPaperTelemetry;
 }
 
-function bump(map: Record<string, number>, key: string, n = 1) {
-  map[key] = (map[key] ?? 0) + n;
+function bump(map: Record<string, number> | null | undefined, key: string, n = 1): Record<string, number> {
+  const target = map ?? {};
+  target[key] = (target[key] ?? 0) + n;
+  return target;
 }
 
 function addBook(target: BookCounters, source: BookCounters) {
-  target.candidates += source.candidates;
-  target.entries += source.entries;
-  for (const [key, value] of Object.entries(source.rejections)) bump(target.rejections, key, value);
-  for (const [key, value] of Object.entries(source.exits)) bump(target.exits, key, value);
-  for (const [key, value] of Object.entries(source.unavailable ?? {})) bump(target.unavailable, key, value);
+  const dest = ensureBook(target);
+  const src = ensureBook(source);
+  dest.candidates += src.candidates;
+  dest.entries += src.entries;
+  for (const [key, value] of Object.entries(src.rejections)) dest.rejections = bump(dest.rejections, key, value);
+  for (const [key, value] of Object.entries(src.exits)) dest.exits = bump(dest.exits, key, value);
+  for (const [key, value] of Object.entries(src.unavailable)) dest.unavailable = bump(dest.unavailable, key, value);
 }
 
 export function safePaperError(err: unknown): string {
@@ -143,19 +213,19 @@ export async function loadPaperTelemetry(): Promise<void> {
   try {
     const raw = await kvGet("paper_telemetry_v1");
     if (!raw) return;
-    const parsed = JSON.parse(raw) as StoredAllTime;
-    s.allTime = {
-      books: { ...s.allTime.books, ...(parsed.books ?? {}) },
-      absurdRejected: parsed.absurdRejected ?? 0,
-      staleRejected: parsed.staleRejected ?? 0,
-      staleWriteOffs: parsed.staleWriteOffs ?? 0,
-      confirmedRugs: parsed.confirmedRugs ?? 0,
-      dbWriteErrors: parsed.dbWriteErrors ?? 0,
-      telegramOk: parsed.telegramOk ?? 0,
-      telegramFail: parsed.telegramFail ?? 0,
-    };
+    const parsed = JSON.parse(raw) as unknown;
+    s.allTime = mergeStoredTelemetry(parsed);
     for (const strategy of STRATEGIES) {
+      s.books[strategy.id] = s.books[strategy.id] ?? {
+        sinceBoot: emptyBook(),
+        allTime: emptyBook(),
+        lastTick: emptyBook(),
+        lastEntryAt: null,
+        whyNoTrades: null,
+      };
       s.books[strategy.id].allTime = s.allTime.books[strategy.id] ?? emptyBook();
+      s.books[strategy.id].sinceBoot = ensureBook(s.books[strategy.id].sinceBoot ?? emptyBook());
+      s.books[strategy.id].lastTick = ensureBook(s.books[strategy.id].lastTick ?? emptyBook());
     }
   } catch (err) {
     s.lastError = safePaperError(err);
@@ -164,29 +234,47 @@ export async function loadPaperTelemetry(): Promise<void> {
 
 export async function savePaperTelemetry(): Promise<void> {
   const s = state();
-  for (const strategy of STRATEGIES) s.allTime.books[strategy.id] = s.books[strategy.id].allTime;
+  for (const strategy of STRATEGIES) {
+    const book = s.books[strategy.id];
+    s.allTime.books[strategy.id] = ensureBook(book?.allTime ?? emptyBook());
+  }
   await kvSet("paper_telemetry_v1", JSON.stringify(s.allTime));
 }
 
 export function beginPaperTick(): void {
   const s = state();
-  for (const strategy of STRATEGIES) s.books[strategy.id].lastTick = emptyBook();
+  for (const strategy of STRATEGIES) {
+    if (!s.books[strategy.id]) {
+      s.books[strategy.id] = {
+        sinceBoot: emptyBook(),
+        allTime: emptyBook(),
+        lastTick: emptyBook(),
+        lastEntryAt: null,
+        whyNoTrades: null,
+      };
+    }
+    s.books[strategy.id].lastTick = emptyBook();
+    ensureBook(s.books[strategy.id].sinceBoot);
+    ensureBook(s.books[strategy.id].allTime);
+  }
 }
 
 export function noteCandidate(strategy: StrategyId): void {
   const book = state().books[strategy];
+  if (!book) return;
   book.lastTick.candidates += 1;
 }
 
 export function noteRejection(strategy: StrategyId, reason: string): void {
   const book = state().books[strategy];
-  bump(book.lastTick.rejections, reason);
+  if (!book) return;
+  book.lastTick.rejections = bump(book.lastTick.rejections, reason);
 }
 
 export function noteUnavailable(strategy: StrategyId, field: string): void {
   const book = state().books[strategy];
-  if (!book.lastTick.unavailable) book.lastTick.unavailable = {};
-  bump(book.lastTick.unavailable, field);
+  if (!book) return;
+  book.lastTick.unavailable = bump(book.lastTick.unavailable, field);
 }
 
 export function setBookLastEntry(strategy: string, at: string | null): void {
@@ -204,7 +292,7 @@ export function noteEntry(strategy: StrategyId): void {
 export function noteExit(strategy: string, reason: string): void {
   const book = state().books[strategy];
   if (!book) return;
-  bump(book.lastTick.exits, reason);
+  book.lastTick.exits = bump(book.lastTick.exits, reason);
 }
 
 export function noteAbsurd(): void {
@@ -262,6 +350,7 @@ export function finishPaperTick(durationMs: number, positions: PositionQuote[]):
   const hintAfter = Number(process.env.PAPER_HINT_AFTER_MS || 600_000);
   for (const strategy of STRATEGIES) {
     const book = s.books[strategy.id];
+    if (!book) continue;
     addBook(book.sinceBoot, book.lastTick);
     addBook(book.allTime, book.lastTick);
     const lastEntry = book.lastEntryAt ? Date.parse(book.lastEntryAt) : null;
