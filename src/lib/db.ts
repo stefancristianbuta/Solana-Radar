@@ -5,11 +5,15 @@ import { log } from "./telemetry/log";
 
 type SqlValue = string | number | null;
 
-interface DbClient {
-  kind: "postgres" | "sqlite";
-  exec(sql: string): Promise<void>;
+export interface DbSession {
   all<T>(sql: string, params?: SqlValue[]): Promise<T[]>;
   run(sql: string, params?: SqlValue[]): Promise<void>;
+}
+
+interface DbClient extends DbSession {
+  kind: "postgres" | "sqlite";
+  exec(sql: string): Promise<void>;
+  transaction<T>(work: (tx: DbSession) => Promise<T>): Promise<T>;
 }
 
 const MIGRATIONS = [
@@ -228,6 +232,30 @@ async function openPostgres(url: string): Promise<DbClient> {
         throw err;
       }
     },
+    async transaction<T>(work: (tx: DbSession) => Promise<T>): Promise<T> {
+      const client = await pool.connect();
+      const tx: DbSession = {
+        async all<T>(sql, params = []) {
+          const result = await client.query(sql, params);
+          return result.rows as T[];
+        },
+        async run(sql, params = []) {
+          await client.query(sql, params);
+        },
+      };
+      try {
+        await client.query("BEGIN");
+        const result = await work(tx);
+        await client.query("COMMIT");
+        return result;
+      } catch (err) {
+        try { await client.query("ROLLBACK"); } catch {}
+        recordFailure("db", err);
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
   };
 }
 
@@ -274,6 +302,28 @@ async function openSqlite(): Promise<DbClient> {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (!/duplicate column|already exists/i.test(message)) recordFailure("db", err);
+        throw err;
+      }
+    },
+    async transaction<T>(work: (tx: DbSession) => Promise<T>): Promise<T> {
+      const tx: DbSession = {
+        async all<T>(sql, params = []) {
+          const bound = bind(sql, params);
+          return db.prepare(bound.converted).all(...bound.ordered) as T[];
+        },
+        async run(sql, params = []) {
+          const bound = bind(sql, params);
+          db.prepare(bound.converted).run(...bound.ordered);
+        },
+      };
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await work(tx);
+        db.exec("COMMIT");
+        return result;
+      } catch (err) {
+        try { db.exec("ROLLBACK"); } catch {}
+        recordFailure("db", err);
         throw err;
       }
     },
