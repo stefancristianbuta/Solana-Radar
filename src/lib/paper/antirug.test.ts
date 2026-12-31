@@ -10,7 +10,7 @@ import {
   top10Of,
   top1Of,
 } from "./antirug";
-import { deskRejectReason, strategyRejectReason } from "./strategies";
+import { deskRejectReason, positionSolFor, strategyRejectReason } from "./strategies";
 import type { RadarToken, SafetyReport, TopHolder } from "../types";
 
 function windowStats() {
@@ -469,6 +469,14 @@ test("holder concentration never understates RugCheck aggregates when holder lis
   assert.equal(top10Of(coin), 48);
   assert.equal(top1Of(coin), 26);
   assert.equal(antiRugRejectReason("safe", coin), "top_holder_concentration");
+});
+
+
+test("Paper books use their configured position sizing", () => {
+  const cfg = { ...paperConfig(), baselinePositionSol: 0.25, positionSol: 1.5, deskSizePct: 10 };
+  assert.equal(positionSolFor("baseline", cfg, 20), 0.25);
+  assert.equal(positionSolFor("safe", cfg, 20), 1.5);
+  assert.equal(positionSolFor("desk", cfg, 20), 2);
 });
 
 test("flash crash and fast liquidity drain fire inside a 10-30s window", () => {
