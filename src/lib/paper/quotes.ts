@@ -144,6 +144,11 @@ export async function fetchPositionQuotes(
       }
     } catch (err) {
       if (err instanceof HttpError && err.status === 429) rateLimited = true;
+      // A missing DEX pair is not proof of a dead pool if the independent Jupiter check failed.
+      for (const mint of missingPrice) {
+        const previous = quotes.get(mint);
+        if (previous?.poolGone) previous.poolGone = false;
+      }
       if (!dexOk) return { quotes, failed: true, rateLimited, latencyMs: Date.now() - t0 };
     }
   }
