@@ -9,6 +9,7 @@ export function BottomNav() {
   const items = [
     { href: "/", label: "Radar" },
     { href: "/track", label: "Track" },
+    { href: "/paper", label: "Paper" },
     { href: "/watch", label: "Watch" },
     { href: "/status", label: "Status" },
   ];
@@ -25,7 +26,7 @@ export function BottomNav() {
               key={item.href}
               href={item.href}
               className={clsx(
-                "min-w-[64px] rounded-full px-3 py-2 text-center text-xs font-semibold transition",
+                "min-w-[52px] rounded-full px-2 py-2 text-center text-xs font-semibold transition",
                 active ? "bg-white/10 text-mint" : "text-white/55",
               )}
             >

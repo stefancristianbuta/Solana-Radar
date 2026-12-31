@@ -1,4 +1,6 @@
 import { cacheStats } from "./cache";
+import { paperRuntime } from "./paper/engine";
+import { paperTelemetrySnapshot } from "./paper/telemetry";
 import { dbKindHint } from "./db";
 import { envFlags } from "./envinfo";
 import { feedMeta, startFeedLoop } from "./feed";
@@ -9,6 +11,15 @@ import type { HealthPayload } from "./types";
 export function buildHealth(): HealthPayload {
   startFeedLoop();
   const modules = snapshotAll();
+  const paperTelemetry = paperTelemetrySnapshot();
+  if (modules.paper) {
+    modules.paper = {
+      ...modules.paper,
+      status: paperTelemetry.status === "idle" ? modules.paper.status : paperTelemetry.status,
+      lastError: paperTelemetry.lastError ?? modules.paper.lastError,
+    };
+    if (paperTelemetry.status === "degraded") modules.paper.status = "degraded";
+  }
   const meta = feedMeta();
   const age = meta.updatedAt ? Date.now() - Date.parse(meta.updatedAt) : null;
   const uptime = Date.now() - startedAt();
@@ -39,5 +50,6 @@ export function buildHealth(): HealthPayload {
       heapUsed: process.memoryUsage().heapUsed,
       heapTotal: process.memoryUsage().heapTotal,
     },
+    paper: { ...paperRuntime(), telemetry: paperTelemetry },
   };
 }

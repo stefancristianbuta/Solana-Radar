@@ -15,6 +15,7 @@ The app is a single Next.js service. It fetches public APIs on the server, cache
 - Early focus: coins above $2M market cap or older than 7 days stay out of the feed, alerts, and new track-record rows
 - Token detail: stats, DexScreener chart, socials, copy CA, links to DexScreener, [fomo](https://fomo.family), Solscan
 - Manual scan (`/api/scan?ca=`) accepts a mint or a DexScreener, GeckoTerminal, Birdeye, pump.fun, or Solscan link. Pair and pool addresses resolve to the base token mint. Repeat scans hit a 60s cache.
+- Paper trading on `/paper`: three virtual strategies buy and sell radar coins with simulated SOL only.
 - Logos for every coin, proxied and cached
 - Per-module telemetry, `/api/health`, `/api/metrics`, in-app Status page
 
@@ -55,8 +56,52 @@ Every feature below is optional. With no extra env vars the radar still runs, st
 | `VAPID_PUBLIC_KEY` `VAPID_PRIVATE_KEY` | Web Push keys. Generated and saved in the DB if unset |
 | `JUPITER_REFERRAL` `AXIOM_REFERRAL` `PHOTON_REFERRAL` `GMGN_REFERRAL` | Optional referral query params on buy links |
 | `QUALITY_*` | Quality-gate thresholds listed in `.env.example` |
+| `PAPER_TRADING_ENABLED` | Paper-trading kill switch. Default on |
+| `PAPER_TELEGRAM_ENABLED` | Telegram notices for paper buys, sells, and the daily summary. Default on |
+| `PAPER_STARTING_SOL` | Virtual balance per strategy. Default 10 |
+| `PAPER_POSITION_SOL` | Virtual SOL spent per entry, except Baseline. Default 0.25 |
+| `PAPER_BASELINE_POSITION_SOL` | Baseline entry size. Default 0.1 |
+| `PAPER_MAX_OPEN` | Max open positions per strategy. Default 4 |
+| `PAPER_BASELINE_MAX_OPEN` | Max open Baseline positions. Default 8 |
+| `PAPER_COOLDOWN_MS` | Minimum gap between buys in one strategy. Default 90000 |
+| `PAPER_STOP_LOSS_PCT` | Stop-loss from entry. Default 20 |
+| `PAPER_TAKE_PROFIT_X` | First ladder rung. Default 2. Sells enough to recover cost |
+| `PAPER_LADDER_4X` `PAPER_LADDER_8X` | Later ladder rungs. Defaults 4 and 8 |
+| `PAPER_TRAIL_PCT` | Trailing stop on the remainder after the first rung. Default 25 |
+| `PAPER_LIQ_DRAIN_PCT` | Exit if liquidity falls this far from its peak since entry. Default 28 |
+| `PAPER_EARLY_HOLD_H` | Time stop for coins under 6h old. Default 4 |
+| `PAPER_SURVIVOR_HOLD_H` | Time stop for the Survivor book. Default 24 |
+| `PAPER_FEE_BPS` | Optional per-side fee override. Unset uses 1.5% per side at liquidity >= $50k and 3% below that |
+| `PAPER_ENTRY_DELAY_BPS` | Simulated entry delay penalty. Default 40 |
+| `PAPER_SAFE_MAX_TOP10` | Safe book max top-10 holder percent. Default 25 |
+| `PAPER_RESET_TOKEN` | Required secret for `POST /api/paper/reset` |
 
 The Status screen shows each of these as configured or not configured.
+
+## Paper trading
+
+Paper mode is on by default and uses virtual SOL only. It does not create a wallet, hold a key, sign, or call a swap API. `src/lib/paper/executor.ts` is the seam for a later live executor.
+
+Each feed refresh, after safety enrichment, the paper tick reuses the prices already on those tokens. The only extra market call is a cached SOL/USD quote, at most once every 5 minutes, so position size can be converted from SOL. The tick is not awaited by the feed loop.
+
+Default books, each starting at 10 SOL:
+
+- **Baseline:** control. Buys coins that only pass the hard red-flag filter, at 0.1 SOL, so the other books can be compared with a loose control.
+- **Safe:** organic score at least 70, rug risk low or medium, liquidity at least $10k, top 10 holders under 25%.
+- **Momentum:** age between 8 minutes and 6 hours, buy share at least 80%, h1 volume at least 60% of market cap, and m5 volume at least 3x the hour's average 5-minute volume. The 8-minute floor skips the first green candle.
+- **Survivor:** delayed entry. Age at least 6 hours, still showing liquidity and volume, score at least 60.
+- **Organic:** real-trader tape, not bot-like or wash-like, rug risk low only.
+- **Desk:** pump.fun coins aged 10-60 minutes. Kill rules include mint/freeze, honeypot, holders under 50, dev hold over 10%, top 10 over 40% when the bonding curve can be excluded, and a burned-dev list. Prior rugs, bundled supply, and sniper holdings are not in the radar feeds, so those missing fields are kills and show up as `missing_data`. Size is 10% of the book, max 3 open. Stop-loss is -25%, half sold at 2x, the rest trails 30% off the high, and anything held over 2 hours is sold. A losing Desk close adds the creator to the burned list.
+
+Hard red flags are a pulled or empty pool, live mint or freeze authority, and dev-mint flags. A book will not re-enter a mint it already traded. Missing price, liquidity, age, RugCheck, or authority data is a `missing_data` rejection for every book. After a stop-loss, that book waits 30 minutes before another buy. If a book is down 30% from its equity at 08:00 Europe/Vienna, it takes no new buys until the next session. Both brakes are configurable.
+
+Costs are part of the fill: about 3% round trip when liquidity is at least $50k and about 6% below that, plus slippage from position size versus pool liquidity, plus a 0.4% entry-delay penalty. The ladder is fixed before the buy: at 2x sell enough to recover cost, at 4x and 8x sell half of what remains, and trail the rest 25% off the peak. Stop-loss is -20% (`PAPER_STOP_LOSS_PCT`). If liquidity falls 28% from its peak since entry, the rest is sold. Time stop is 4 hours for coins entered under 6 hours old, and 24 hours for Survivor. A rug, a dead pool, a stale quote, or an absurd price is booked at zero, never at the last printed price.
+
+Paper telemetry is on `/api/status`, the Status screen, and `/api/metrics`. Each book reports last-tick candidates, entries, rejection reasons, and exits. Counters are labeled since boot or all time. All-time counts are stored in the database. The paper module is marked degraded when ticks fall behind, an open position is priced on stale data, or a database write fails. `/paper` shows a short why-no-trades hint when a book has not entered since boot.
+
+Read `/paper` for each book against Baseline, win rate, profit factor, average and median trade, max drawdown, open positions, and fills. Losses are shown in red. `/api/paper` returns the same JSON. `/api/paper?format=csv` exports trades. Public studies found most memecoin strategies lose after costs, so a book that is merely less red than Baseline is not a proven edge.
+
+Reset with `POST /api/paper/reset` and header `x-paper-reset: $PAPER_RESET_TOKEN`. The endpoint stays closed until that env var is set. Set `PAPER_TRADING_ENABLED=0` to stop new ticks without deleting the book.
 
 Migrations run automatically on startup. SQLite data lives on disk and survives process restarts, but a Northflank container filesystem is ephemeral unless a volume is attached. Link Postgres for history that must survive redeploys.
 
