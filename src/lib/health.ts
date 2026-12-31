@@ -8,7 +8,7 @@ import { limiterSnapshot } from "./limiter";
 import { snapshotAll, startedAt } from "./telemetry/registry";
 import type { HealthPayload } from "./types";
 
-export function buildHealth(): HealthPayload {
+export async function buildHealth(): Promise<HealthPayload> {
   startFeedLoop();
   const modules = snapshotAll();
   const paperTelemetry = paperTelemetrySnapshot();
@@ -50,6 +50,6 @@ export function buildHealth(): HealthPayload {
       heapUsed: process.memoryUsage().heapUsed,
       heapTotal: process.memoryUsage().heapTotal,
     },
-    paper: { ...paperRuntime(), telemetry: paperTelemetry },
+    paper: { ...paperRuntime(), telemetry: paperTelemetry, control: await import("./paper/control").then((mod) => mod.readPaperControl()) },
   };
 }

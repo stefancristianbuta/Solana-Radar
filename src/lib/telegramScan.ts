@@ -80,7 +80,7 @@ function noteBackoff(status: number): void {
 async function pollOnce(): Promise<void> {
   const bot = process.env.TELEGRAM_BOT_TOKEN;
   const chat = process.env.TELEGRAM_CHAT_ID;
-  if (!bot || !chat || !enabled()) return;
+  if (!bot || !chat) return;
   const s = pollState();
   if (Date.now() < s.nextAt) return;
   const t0 = Date.now();
@@ -96,16 +96,49 @@ async function pollOnce(): Promise<void> {
   }
   const body = (await res.json()) as {
     ok?: boolean;
-    result?: { update_id: number; message?: { chat?: { id?: number | string }; text?: string } }[];
+    result?: {
+      update_id: number;
+      message?: { chat?: { id?: number | string }; text?: string };
+      callback_query?: { id: string; data?: string; message?: { chat?: { id?: number | string } } };
+    }[];
   };
   let next = offset;
   let handled = 0;
   for (const update of body.result ?? []) {
     next = Math.max(next, update.update_id + 1);
+    const callback = update.callback_query;
+    if (callback?.data?.startsWith("pc:")) {
+      if (String(callback.message?.chat?.id ?? "") !== String(chat)) continue;
+      const { resolvePaperPending } = await import("./paper/control");
+      const accept = callback.data.startsWith("pc:ok:");
+      const id = callback.data.split(":")[2] || "";
+      const textOut = await resolvePaperPending(id, accept, "telegram");
+      await fetch(`https://api.telegram.org/bot${bot}/answerCallbackQuery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callback_query_id: callback.id, text: textOut }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      await reply(chat, textOut);
+      handled += 1;
+      continue;
+    }
     const message = update.message;
     if (!message?.text) continue;
     if (String(message.chat?.id ?? "") !== String(chat)) continue;
     const text = message.text.trim();
+    const command = text.match(/^\/(pause|stop|resume|paper)(?:@\w+)?$/i)?.[1]?.toLowerCase();
+    if (command) {
+      const control = await import("./paper/control");
+      if (command === "paper") await reply(chat, await control.paperStatusSummary());
+      else {
+        await control.applyPaperControl(command as "pause" | "stop" | "resume", "telegram", "telegram");
+        await reply(chat, await control.paperStatusSummary());
+      }
+      handled += 1;
+      continue;
+    }
+    if (!enabled()) continue;
     const scanArg = text.match(/^\/scan(?:@\w+)?\s+(.+)$/i)?.[1] ?? text;
     const mint = await resolveMint(scanArg);
     if (!mint) continue;
@@ -131,7 +164,7 @@ async function pollOnce(): Promise<void> {
 
 export function startTelegramScanPoller(): void {
   if (state.__radarTgScan) return;
-  if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID || !enabled()) return;
+  if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) return;
   state.__radarTgScan = true;
   log("info", "telegram.poll", "scan_poller_started", { intervalMs: 8_000 });
   const tick = () => {

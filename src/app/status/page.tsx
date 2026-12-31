@@ -85,6 +85,14 @@ export default function StatusPage() {
               {health.paper.lastError ? ` · ${health.paper.lastError}` : ""}
             </p>
           )}
+          {health.paper?.control && (
+            <p className="mt-1 text-xs text-white/55">
+              Paper control {health.paper.control.mode}
+              {health.paper.control.envDisabled ? " · env kill switch" : ""}
+              {health.paper.control.by ? ` · ${health.paper.control.by}` : ""}
+              {health.paper.control.at ? ` · ${new Date(health.paper.control.at).toLocaleString()}` : ""}
+            </p>
+          )}
           {health.paper?.telemetry ? <PaperTelemetry data={health.paper.telemetry} /> : null}
         </section>
       )}
@@ -145,6 +153,8 @@ function PaperTelemetry({ data }: { data: unknown }) {
     stalePositions: number;
     absurdRejected: { sinceBoot: number; allTime: number };
     staleRejected: { sinceBoot: number; allTime: number };
+    staleWriteOffs?: { sinceBoot: number; allTime: number };
+    confirmedRugs?: { sinceBoot: number; allTime: number };
     dbWriteErrors: { sinceBoot: number; allTime: number };
     telegramOk: { sinceBoot: number; allTime: number };
     telegramFail: { sinceBoot: number; allTime: number };
@@ -166,8 +176,8 @@ function PaperTelemetry({ data }: { data: unknown }) {
       {telemetry.degradedReasons.length > 0 && <p className="text-amber-200">{telemetry.degradedReasons.join(" · ")}</p>}
       {telemetry.lastError && <p className="text-rose">{telemetry.lastError}</p>}
       <p>
-        Absurd quotes rejected {telemetry.absurdRejected.sinceBoot} boot / {telemetry.absurdRejected.allTime} all-time. Stale exits{" "}
-        {telemetry.staleRejected.sinceBoot} / {telemetry.staleRejected.allTime}. DB write errors {telemetry.dbWriteErrors.sinceBoot} /{" "}
+        Absurd quotes rejected {telemetry.absurdRejected.sinceBoot} boot / {telemetry.absurdRejected.allTime} all-time. Missing quotes{" "}
+        {telemetry.staleRejected.sinceBoot} / {telemetry.staleRejected.allTime}. Stale haircut exits {telemetry.staleWriteOffs?.sinceBoot ?? 0} / {telemetry.staleWriteOffs?.allTime ?? 0}. Confirmed rugs {telemetry.confirmedRugs?.sinceBoot ?? 0} / {telemetry.confirmedRugs?.allTime ?? 0}. DB write errors {telemetry.dbWriteErrors.sinceBoot} /{" "}
         {telemetry.dbWriteErrors.allTime}. Telegram ok {telemetry.telegramOk.sinceBoot} fail {telemetry.telegramFail.sinceBoot} since boot.
       </p>
       {Object.entries(telemetry.books).map(([book, stats]) => (

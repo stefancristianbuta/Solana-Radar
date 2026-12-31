@@ -3,7 +3,10 @@ import { paperConfig } from "./config";
 import { ensureAccounts, paperRuntime } from "./engine";
 import { sanePaperPrice, solUsdPrice } from "./prices";
 import { STRATEGIES } from "./strategies";
-import { paperWhyNoTrades } from "./telemetry";
+import { paperWhyNoTrades, paperTelemetrySnapshot } from "./telemetry";
+import { readPaperControl } from "./control";
+import { holdMsFor } from "./strategies";
+import { getCachedToken } from "../feed";
 
 export interface PaperTrade {
   id: string;
@@ -36,6 +39,19 @@ export interface PaperPositionView {
   markSol: number | null;
   unrealizedSol: number | null;
   tookProfit: boolean;
+  book: string;
+  heldMs: number;
+  entryMcap: number | null;
+  currentMcap: number | null;
+  sizeSol: number;
+  unrealizedPct: number | null;
+  realizedSol: number;
+  stopPriceUsd: number;
+  nextTargetUsd: number | null;
+  trailStopUsd: number | null;
+  timeStopInMs: number;
+  quoteAgeMs: number | null;
+  stale: boolean;
 }
 
 export interface PaperStrategyView {
@@ -67,6 +83,15 @@ export interface PaperPayload {
   runtime: ReturnType<typeof paperRuntime>;
   strategies: PaperStrategyView[];
   trades: PaperTrade[];
+  control: Awaited<ReturnType<typeof readPaperControl>>;
+  summary: {
+    equitySol: number;
+    unrealizedSol: number;
+    realizedTodaySol: number;
+    realizedAllTimeSol: number;
+    openPositions: number;
+    winRate: number | null;
+  };
 }
 
 function n(value: unknown): number {
@@ -101,9 +126,15 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       qty_tokens: number;
       cost_sol: number;
       took_profit: number;
+      pnl_sol: number | null;
+      peak_price_usd: number | null;
+      ladder_step: number | null;
+      entry_age_ms: number | null;
+      entry_mcap: number | null;
+      last_mark_at: string | null;
     }>("SELECT * FROM paper_positions WHERE strategy = $1 AND status = 'open' ORDER BY opened_at DESC", [strategy.id]);
     const closedRows = await db.all<{ pnl_sol: number | null }>(
-      "SELECT pnl_sol FROM paper_positions WHERE strategy = $1 AND status = 'closed'",
+      "SELECT pnl_sol FROM paper_positions WHERE strategy = $1 AND status = 'closed' AND COALESCE(exclude_from_stats, 0) = 0",
       [strategy.id],
     );
     const pnls = closedRows.map((row) => n(row.pnl_sol)).sort((a, b) => a - b);
@@ -113,24 +144,51 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     const grossLoss = Math.abs(losses.reduce((sum, pnl) => sum + pnl, 0));
     const closedN = pnls.length;
     const median = closedN ? (closedN % 2 ? pnls[(closedN - 1) / 2] : (pnls[closedN / 2 - 1] + pnls[closedN / 2]) / 2) : null;
+    const quotes = new Map(paperTelemetrySnapshot().positions.map((quote) => [`${quote.strategy}:${quote.mint}`, quote]));
     const open: PaperPositionView[] = openRows.map((row) => {
       const price = sanePaperPrice(n(row.last_price_usd), n(row.last_liq), n(row.entry_price_usd));
       const markSol = price != null && solUsd ? (n(row.remaining_qty) * price) / solUsd : 0;
       const costLeft = n(row.qty_tokens) > 0 ? n(row.cost_sol) * (n(row.remaining_qty) / n(row.qty_tokens)) : 0;
+      const live = getCachedToken(row.mint)?.token;
+      const entry = n(row.entry_price_usd);
+      const desk = row.strategy === "desk";
+      const stopPct = desk ? cfg.deskStopLossPct : cfg.stopLossPct;
+      const trailPct = desk ? cfg.deskTrailPct : cfg.trailPct;
+      const step = Number(row.ladder_step ?? 0);
+      const tookProfit = Number(row.took_profit) === 1;
+      const nextMultiple = desk ? (tookProfit ? null : 2) : step < 1 ? cfg.takeProfitMultiple : step === 1 ? cfg.ladder4x : step === 2 ? cfg.ladder8x : null;
+      const peak = n(row.peak_price_usd) || entry;
+      const heldMs = Math.max(0, Date.now() - Date.parse(row.opened_at));
+      const quote = quotes.get(`${row.strategy}:${row.mint}`);
+      const quoteAgeMs = quote?.quoteAgeMs ?? (row.last_mark_at ? Date.now() - Date.parse(row.last_mark_at) : null);
+      const unrealizedSol = markSol - costLeft;
       return {
         id: row.id,
         strategy: row.strategy,
+        book: strategy.label,
         mint: row.mint,
         symbol: row.symbol,
         logoUrl: row.logo_url,
         openedAt: row.opened_at,
-        entryPriceUsd: n(row.entry_price_usd),
+        heldMs,
+        entryPriceUsd: entry,
+        entryMcap: row.entry_mcap == null ? null : n(row.entry_mcap),
         lastPriceUsd: price,
+        currentMcap: live?.marketCap ?? live?.fdv ?? null,
         remainingQty: n(row.remaining_qty),
         costSol: costLeft,
+        sizeSol: costLeft,
         markSol,
-        unrealizedSol: markSol != null ? markSol - costLeft : null,
-        tookProfit: Number(row.took_profit) === 1,
+        unrealizedSol,
+        unrealizedPct: costLeft > 0 ? (unrealizedSol / costLeft) * 100 : null,
+        realizedSol: n(row.pnl_sol),
+        tookProfit,
+        stopPriceUsd: entry * (1 - stopPct / 100),
+        nextTargetUsd: nextMultiple == null ? null : entry * nextMultiple,
+        trailStopUsd: tookProfit ? peak * (1 - trailPct / 100) : null,
+        timeStopInMs: Math.max(0, holdMsFor(row.strategy, row.entry_age_ms == null ? null : n(row.entry_age_ms), cfg) - heldMs),
+        quoteAgeMs,
+        stale: quote?.stale ?? (quoteAgeMs == null || quoteAgeMs > cfg.staleMs),
       };
     });
     const unrealized = open.reduce((sum, row) => sum + (row.unrealizedSol ?? 0), 0);
@@ -197,6 +255,16 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     createdAt: row.created_at,
   }));
 
+  const closedAll = strategies.reduce((sum, book) => sum + book.closed, 0);
+  const winsAll = strategies.reduce((sum, book) => sum + (book.winRate == null ? 0 : book.winRate * book.closed), 0);
+  const viennaDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const todayRows = await db.all<{ pnl_sol: number | null; closed_at: string | null }>(
+    "SELECT pnl_sol, closed_at FROM paper_positions WHERE status = 'closed' AND closed_at IS NOT NULL AND COALESCE(exclude_from_stats, 0) = 0",
+  );
+  const realizedToday = todayRows
+    .filter((row) => row.closed_at && new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(row.closed_at)) === viennaDay)
+    .reduce((sum, row) => sum + n(row.pnl_sol), 0);
+
   return {
     enabled: cfg.enabled,
     generatedAt: new Date().toISOString(),
@@ -205,6 +273,15 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     runtime: paperRuntime(),
     strategies,
     trades,
+    control: await readPaperControl(),
+    summary: {
+      equitySol: strategies.reduce((sum, book) => sum + book.equitySol, 0),
+      unrealizedSol: strategies.reduce((sum, book) => sum + book.unrealizedPnlSol, 0),
+      realizedTodaySol: realizedToday,
+      realizedAllTimeSol: strategies.reduce((sum, book) => sum + book.realizedPnlSol, 0),
+      openPositions: strategies.reduce((sum, book) => sum + book.open.length, 0),
+      winRate: closedAll ? winsAll / closedAll : null,
+    },
   };
 }
 
