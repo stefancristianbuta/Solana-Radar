@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 export interface PaperConfig {
   enabled: boolean;
   telegramEnabled: boolean;
@@ -133,4 +134,8 @@ export function viennaSessionKey(now = new Date()): string {
 export function sideFeeBps(liquidityUsd: number, override: number | null): number {
   if (override != null) return override;
   return liquidityUsd >= 50_000 ? 150 : 300;
+}
+
+export function paperConfigFingerprint(cfg: PaperConfig): string {
+  return createHash("sha256").update(JSON.stringify(cfg)).digest("hex").slice(0, 12);
 }
