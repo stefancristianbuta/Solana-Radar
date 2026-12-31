@@ -697,8 +697,9 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
   g.__radarPaperTick = true;
   const t0 = Date.now();
   try {
-    const { ensurePaperReset } = await import("./reset");
+    const { ensurePaperReset, consumePendingManualReset } = await import("./reset");
     await ensurePaperReset();
+    await consumePendingManualReset();
     await loadPaperTelemetry();
     const { reconcilePaperTelemetryFromDb } = await import("./telemetry");
     await reconcilePaperTelemetryFromDb();
@@ -836,8 +837,9 @@ export async function repricePaperPositions(): Promise<void> {
   g.__radarPaperReprice = true;
   const t0 = Date.now();
   try {
-    const { ensurePaperReset } = await import("./reset");
+    const { ensurePaperReset, consumePendingManualReset } = await import("./reset");
     await ensurePaperReset();
+    await consumePendingManualReset();
     const db = await paperDb();
     const open = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
     const { noteReprice } = await import("./telemetry");
@@ -917,8 +919,9 @@ export function startPaperLoops(): void {
     void import("./lease")
       .then(async ({ heartbeatPaperLease }) => {
         if (await heartbeatPaperLease()) {
-          const { ensurePaperReset } = await import("./reset");
+          const { ensurePaperReset, consumePendingManualReset } = await import("./reset");
           await ensurePaperReset();
+          await consumePendingManualReset();
         }
       })
       .catch(() => undefined);

@@ -3,7 +3,7 @@ import { log } from "../telemetry/log";
 import { paperConfig } from "./config";
 
 export type PaperMode = "active" | "stopped";
-export type PaperControlAction = "start" | "stop";
+export type PaperControlAction = "start" | "stop" | "reset";
 
 export interface PaperControlState {
   mode: PaperMode;
@@ -35,6 +35,7 @@ export function normalizePaperMode(raw: string | null | undefined): PaperMode {
 export function normalizePaperAction(raw: string | null | undefined): PaperControlAction | null {
   if (raw === "start" || raw === "resume") return "start";
   if (raw === "stop" || raw === "pause") return "stop";
+  if (raw === "reset") return "reset";
   return null;
 }
 

@@ -25,7 +25,16 @@ export interface RugReport {
   score_normalised?: number;
   totalHolders?: number;
   rugged?: boolean;
-  markets?: { lp?: { lpLockedPct?: number; lpLockedUSD?: number } }[];
+  markets?: {
+    pubkey?: string;
+    marketType?: string;
+    liquidityA?: string;
+    liquidityB?: string;
+    liquidityAAccount?: { owner?: string | null } | null;
+    liquidityBAccount?: { owner?: string | null } | null;
+    lp?: { lpLockedPct?: number; lpLockedUSD?: number };
+  }[];
+  knownAccounts?: Record<string, { name?: string; type?: string }>;
   tokenMeta?: { name?: string; symbol?: string; uri?: string; mutable?: boolean };
   fileMeta?: { image?: string };
   launchpad?: string | { name?: string; platform?: string } | null;
@@ -79,7 +88,26 @@ export function topHoldersFromReport(report: RugReport | null): TopHolder[] {
       insider: Boolean(h.insider),
     }))
     .filter((h) => h.address)
-    .slice(0, 10);
+    .slice(0, 20);
+}
+
+export function poolAccountsFromReport(report: RugReport | null): string[] {
+  const out = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    if (value) out.add(value);
+  };
+  for (const market of report?.markets ?? []) {
+    add(market.pubkey);
+    add(market.liquidityA);
+    add(market.liquidityB);
+    add(market.liquidityAAccount?.owner);
+    add(market.liquidityBAccount?.owner);
+  }
+  for (const [address, info] of Object.entries(report?.knownAccounts ?? {})) {
+    const kind = `${info.type ?? ""} ${info.name ?? ""}`.toLowerCase();
+    if (kind.includes("amm") || kind.includes("pool") || kind.includes("pump") || kind.includes("locker")) add(address);
+  }
+  return [...out];
 }
 
 export function top10Pct(holders: TopHolder[]): number | null {
@@ -151,6 +179,7 @@ export interface RugFreshSnap {
   freezeAuthorityRevoked: boolean | null;
   launchpad: string | null;
   riskScore: number | null;
+  poolAccounts: string[];
 }
 
 const freshGlobal = globalThis as typeof globalThis & {
@@ -191,6 +220,7 @@ export function snapshotFromReport(mint: string, report: RugReport): RugFreshSna
     freezeAuthorityRevoked: authorityRevoked(report.freezeAuthority ?? report.token?.freezeAuthority),
     launchpad: launchpadName(report.launchpad) ?? launchpadName(report.deployPlatform),
     riskScore: report.score_normalised ?? report.score ?? null,
+    poolAccounts: poolAccountsFromReport(report),
   };
 }
 

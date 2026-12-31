@@ -16,6 +16,7 @@ import {
   insiderNetworkCount,
   launchpadName,
   lpLockedPct,
+  poolAccountsFromReport,
   top10Pct,
   topHoldersFromReport,
 } from "./sources/rugcheck";
@@ -372,6 +373,19 @@ export function mergeToken(input: MergeInput): RadarToken | null {
     jupMcap: input.jup?.mcap ?? null,
     gtScore: input.gtInfo?.gt_score ?? null,
     pools,
+    poolAccounts: [
+      ...new Set(
+        [
+          pairAddress,
+          input.pump?.pool_address,
+          input.pump?.pump_swap_pool,
+          input.jup?.graduatedPool,
+          input.jup?.firstPool?.id,
+          ...pools.map((pool) => pool.pairAddress),
+          ...poolAccountsFromReport(input.rug ?? null),
+        ].filter((value): value is string => Boolean(value)),
+      ),
+    ],
     safety,
     sources,
     badges: [],

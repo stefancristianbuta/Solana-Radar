@@ -4,6 +4,7 @@ import {
   graphInsidersDetected,
   insiderNetworkCount,
   lpLockedPct,
+  poolAccountsFromReport,
   top10Pct,
   topHoldersFromReport,
   type RugReport,
@@ -26,6 +27,7 @@ export interface FullSafetySnap {
   insiderNetworkCount: number | null;
   top1HolderPct: number | null;
   totalHolders: number | null;
+  poolAccounts: string[];
 }
 
 const g = globalThis as typeof globalThis & { __radarFullSafety?: Map<string, FullSafetySnap> };
@@ -62,6 +64,7 @@ export function rememberFullReport(mint: string, report: RugReport): void {
     insiderNetworkCount: insiderNetworkCount(report),
     top1HolderPct: holders[0]?.pct ?? null,
     totalHolders: report.totalHolders ?? null,
+    poolAccounts: poolAccountsFromReport(report),
   });
   if (cache().size > 80) {
     const oldest = [...cache().entries()].sort((a, b) => a[1].at - b[1].at)[0];
@@ -119,6 +122,9 @@ export function applyFullSafety(token: RadarToken, snap: FullSafetySnap): RadarT
   });
   token.safety = safety;
   if (snap.topHolders.length) token.topHolders = snap.topHolders;
+  if (snap.poolAccounts?.length) {
+    token.poolAccounts = [...new Set([...(token.poolAccounts ?? []), ...snap.poolAccounts])];
+  }
   if (snap.totalHolders != null) token.holdersCount = snap.totalHolders;
   if (snap.creator) token.creator = token.creator || snap.creator;
   if (snap.top10HolderPct != null || snap.riskScore != null) {

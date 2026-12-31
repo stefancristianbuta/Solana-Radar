@@ -163,6 +163,12 @@ const MIGRATIONS = [
   `ALTER TABLE paper_positions ADD COLUMN strategy_version TEXT`,
   `ALTER TABLE paper_trades ADD COLUMN strategy_version TEXT`,
   `ALTER TABLE paper_positions ADD COLUMN graph_insiders_detected REAL`,
+  `CREATE TABLE IF NOT EXISTS paper_archives (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    archived_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+  )`,
 ];
 
 const g = globalThis as typeof globalThis & {

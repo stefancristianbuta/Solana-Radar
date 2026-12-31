@@ -84,6 +84,7 @@ function token(partial: Partial<RadarToken> & { safety?: Partial<SafetyReport> }
     jupMcap: 80_000,
     gtScore: null,
     pools: [],
+    poolAccounts: rest.poolAccounts ?? [],
     safety: safety(safetyPartial),
     heuristics: {
       label: "heuristic",
@@ -274,9 +275,46 @@ test("individual anti-rug reasons match the forensic thresholds", () => {
   );
   assert.equal(antiRugRejectReason("safe", token({ safety: { graphInsidersDetected: 100 } })), null);
   assert.equal(antiRugRejectReason("safe", token({ safety: { creatorBalancePct: 10.1 } })), "dev_hold");
-  assert.equal(antiRugRejectReason("safe", token({ safety: { top10HolderPct: 45.1, top1HolderPct: 10 } })), "top_holder_concentration");
-  assert.equal(antiRugRejectReason("desk", token({ safety: { top10HolderPct: 40.1, top1HolderPct: 10 } })), "top_holder_concentration");
-  assert.equal(antiRugRejectReason("safe", token({ safety: { top10HolderPct: 30, top1HolderPct: 25.1 } })), "top_holder_concentration");
+  assert.equal(
+    antiRugRejectReason(
+      "safe",
+      token({
+        topHolders: [
+          { address: "w1", owner: "w1", pct: 12, insider: false },
+          { address: "w2", owner: "w2", pct: 12, insider: false },
+          { address: "w3", owner: "w3", pct: 12, insider: false },
+          { address: "w4", owner: "w4", pct: 10, insider: false },
+        ],
+        safety: { top10HolderPct: 46, top1HolderPct: 12 },
+      }),
+    ),
+    "top_holder_concentration",
+  );
+  assert.equal(
+    antiRugRejectReason(
+      "desk",
+      token({
+        topHolders: [
+          { address: "w1", owner: "w1", pct: 11, insider: false },
+          { address: "w2", owner: "w2", pct: 10, insider: false },
+          { address: "w3", owner: "w3", pct: 10, insider: false },
+          { address: "w4", owner: "w4", pct: 10, insider: false },
+        ],
+        safety: { top10HolderPct: 41, top1HolderPct: 11 },
+      }),
+    ),
+    "top_holder_concentration",
+  );
+  assert.equal(
+    antiRugRejectReason(
+      "safe",
+      token({
+        topHolders: [{ address: "wallet", owner: "wallet", pct: 25.1, insider: false }],
+        safety: { top10HolderPct: 30, top1HolderPct: 25.1 },
+      }),
+    ),
+    "top_holder_concentration",
+  );
   assert.equal(antiRugRejectReason("safe", token({ liquidityUsd: 3_000, marketCap: 80_000 })), "thin_liquidity_ratio");
   assert.equal(antiRugRejectReason("safe", token({ creator: GOF_CREATOR }), new Set([GOF_CREATOR])), "burned_dev");
 });
@@ -390,6 +428,31 @@ test("Baseline decision and token stay identical with a populated safety cache",
   assert.equal(coin.safety.rugged, false);
   assert.equal(coin.safety.lpLockedPct, 100);
   assert.deepEqual(coin.safety.sources, ["rugcheck", "jupiter"]);
+});
+
+test("AMM pool top holder is excluded from concentration gates", () => {
+  const pool = "9h4BkZRRWzXpTAfGtPqxMG928FCxwB3jWX9qpvdEN8Cs";
+  const healthy = token({
+    symbol: "SOLTUBE",
+    pairAddress: pool,
+    poolAccounts: [pool, "6EYqF8YwvGPFsgApZBcPujjYUsbvdNZTYrE6MBhvY6Mj"],
+    topHolders: [
+      { address: "6EYqF8YwvGPFsgApZBcPujjYUsbvdNZTYrE6MBhvY6Mj", owner: pool, pct: 43, insider: false },
+      { address: "w2", owner: "w2", pct: 3, insider: false },
+      { address: "w3", owner: "w3", pct: 2.5, insider: false },
+      { address: "w4", owner: "w4", pct: 2.4, insider: false },
+    ],
+    safety: { top10HolderPct: 51, top1HolderPct: 43, lpLockedPct: 100, jupiterSus: false, creatorBalancePct: 0 },
+  });
+  assert.equal(antiRugRejectReason("safe", healthy), null);
+  assert.equal(antiRugRejectReason("organic", healthy), null);
+  assert.equal(strategyRejectReason("safe", healthy, paperConfig()), null);
+
+  const wallet = token({
+    topHolders: [{ address: "whale", owner: "whale", pct: 50, insider: false }],
+    safety: { top10HolderPct: 50, top1HolderPct: 50 },
+  });
+  assert.equal(antiRugRejectReason("safe", wallet), "top_holder_concentration");
 });
 
 test("flash crash and fast liquidity drain fire inside a 10-30s window", () => {

@@ -14,6 +14,7 @@ test("legacy paused and stopped states map to stopped", () => {
   assert.equal(normalizePaperAction("resume"), "start");
   assert.equal(normalizePaperAction("stop"), "stop");
   assert.equal(normalizePaperAction("pause"), "stop");
+  assert.equal(normalizePaperAction("reset"), "reset");
 });
 
 test("persisted paused state reads as stopped and start resumes entries", async () => {

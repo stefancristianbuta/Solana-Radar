@@ -397,6 +397,8 @@ export async function getPaperLive(): Promise<{
   targetMs: number;
   equitySol: number;
   open: PaperPositionView[];
+  resetAt: string | null;
+  control: PaperPayload["control"];
 }> {
   const report = await getPaperReport(1);
   return {
@@ -405,6 +407,8 @@ export async function getPaperLive(): Promise<{
     targetMs: paperTelemetrySnapshot().reprice.targetMs,
     equitySol: report.summary.equitySol,
     open: report.strategies.flatMap((strategy) => strategy.open),
+    resetAt: report.resetAt,
+    control: report.control,
   };
 }
 
