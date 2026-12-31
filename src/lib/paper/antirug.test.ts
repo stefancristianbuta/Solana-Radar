@@ -12,6 +12,7 @@ import {
 } from "./antirug";
 import { deskRejectReason, positionSolFor, strategyRejectReason } from "./strategies";
 import type { RadarToken, SafetyReport, TopHolder } from "../types";
+import { isEarlyCoin } from "../history";
 
 function windowStats() {
   return { buys: 8, sells: 4, volumeUsd: 12_000, priceChangePct: 4 };
@@ -471,6 +472,13 @@ test("holder concentration never understates RugCheck aggregates when holder lis
   assert.equal(antiRugRejectReason("safe", coin), "top_holder_concentration");
 });
 
+
+
+test("radar discovery does not reject a runner because of token age", () => {
+  assert.equal(isEarlyCoin({ marketCap: 500_000, ageMs: 24 * 3_600_000 }), true);
+  assert.equal(isEarlyCoin({ marketCap: 500_000, ageMs: 30 * 24 * 3_600_000 }), true);
+  assert.equal(isEarlyCoin({ marketCap: 2_500_000, ageMs: 24 * 3_600_000 }), false);
+});
 
 test("Paper books use their configured position sizing", () => {
   const cfg = { ...paperConfig(), baselinePositionSol: 0.25, positionSol: 1.5, deskSizePct: 10 };
