@@ -272,10 +272,11 @@ async function sellPosition(
       fill.solAmount,
       now,
     ]);
-    await tx.run(
+    const updated = await tx.all<{ id: string }>(
       `UPDATE paper_positions SET remaining_qty = $2, last_price_usd = $3, last_liq = $4, last_mark_at = $5,
         status = $6, closed_at = $7, exit_reason = $8, pnl_sol = COALESCE(pnl_sol, 0) + $9, took_profit = $10
-       WHERE id = $1`,
+       WHERE id = $1 AND status = 'open' AND remaining_qty >= $11
+       RETURNING id`,
       [
         position.id,
         remaining,
@@ -287,8 +288,10 @@ async function sellPosition(
         close || remaining <= 0 ? reason : null,
         pnl,
         position.took_profit,
+        qty,
       ],
     );
+    if (!updated.length) throw new Error("paper_position_already_updated");
     await recordTrade({
       strategy: position.strategy,
       mint: position.mint,
@@ -605,11 +608,11 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
     if (fill.tokenAmount <= 0) continue;
     const opened = new Date().toISOString();
     await db.transaction(async (tx) => {
-      await tx.run("UPDATE paper_accounts SET cash_sol = cash_sol - $2, updated_at = $3 WHERE strategy = $1 AND cash_sol >= $2", [
-        strategy.id,
-        size,
-        opened,
-      ]);
+      const debited = await tx.all<{ strategy: string }>(
+        "UPDATE paper_accounts SET cash_sol = cash_sol - $2, updated_at = $3 WHERE strategy = $1 AND cash_sol >= $2 RETURNING strategy",
+        [strategy.id, size, opened],
+      );
+      if (!debited.length) throw new Error("paper_insufficient_cash");
       await tx.run(
         `INSERT INTO paper_positions (
           id, strategy, mint, symbol, logo_url, opened_at, entry_price_usd, entry_liq, qty_tokens, cost_sol,
