@@ -30,10 +30,14 @@ export interface TradeExecutor {
 }
 
 export function slippageBps(liquidityUsd: number, notionalUsd: number): number {
-  const liq = Math.max(500, liquidityUsd || 0);
-  const sizeImpact = Math.round((Math.max(0, notionalUsd) / liq) * 10_000);
+  const liq = Math.max(500, Number.isFinite(liquidityUsd) ? liquidityUsd : 0);
+  const notional = Math.max(0, Number.isFinite(notionalUsd) ? notionalUsd : 0);
+  // Approximate a constant-product pool with half of TVL on the input side.
+  // This is intentionally conservative because the exact reserve ratio is unavailable.
+  const inputReserve = liq / 2;
+  const curveImpact = inputReserve > 0 ? notional / (inputReserve + notional) : 1;
   const base = liq >= 50_000 ? 15 : 40;
-  return Math.min(900, Math.max(10, base + sizeImpact));
+  return Math.min(900, Math.max(10, base + Math.round(curveImpact * 10_000)));
 }
 
 export const paperExecutor: TradeExecutor = {
