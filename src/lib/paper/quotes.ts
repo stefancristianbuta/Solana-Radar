@@ -52,18 +52,23 @@ export async function fetchPositionQuotes(
     rateLimited = err instanceof HttpError && err.status === 429;
   }
 
-  const missing = unique.filter((mint) => !quotes.has(mint) || quotes.get(mint)?.priceUsd == null);
+  const missing = unique.filter((mint) => {
+    const quote = quotes.get(mint);
+    return !quote || quote.priceUsd == null || quote.liquidityUsd == null;
+  });
   if (missing.length) {
     try {
       const rows = await fetchJupTokens(missing, { priority: 9, timeoutMs: 2_500 });
       for (const row of rows) {
-        if (!row.id || quotes.get(row.id)?.priceUsd) continue;
+        if (!row.id) continue;
+        const prev = quotes.get(row.id);
+        if (prev?.priceUsd != null && prev.liquidityUsd != null) continue;
         quotes.set(row.id, {
           mint: row.id,
-          priceUsd: row.usdPrice ?? null,
-          liquidityUsd: row.liquidity ?? null,
-          marketCap: row.mcap ?? null,
-          source: "jupiter",
+          priceUsd: prev?.priceUsd ?? row.usdPrice ?? null,
+          liquidityUsd: prev?.liquidityUsd ?? row.liquidity ?? null,
+          marketCap: prev?.marketCap ?? row.mcap ?? null,
+          source: prev?.priceUsd != null ? prev.source : "jupiter",
           poolGone: false,
         });
       }

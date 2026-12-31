@@ -215,7 +215,6 @@ function addBook(target: BookCounters, source: BookCounters) {
   dest.candidates += src.candidates;
   dest.entries += src.entries;
   for (const [key, value] of Object.entries(src.rejections)) dest.rejections = bump(dest.rejections, key, value);
-  for (const [key, value] of Object.entries(src.exits)) dest.exits = bump(dest.exits, key, value);
   for (const [key, value] of Object.entries(src.unavailable)) dest.unavailable = bump(dest.unavailable, key, value);
 }
 
@@ -321,6 +320,8 @@ export function noteExit(strategy: string, reason: string): void {
   const book = state().books[strategy];
   if (!book) return;
   book.lastTick.exits = bump(book.lastTick.exits, reason);
+  book.sinceBoot.exits = bump(book.sinceBoot.exits, reason);
+  book.allTime.exits = bump(book.allTime.exits, reason);
 }
 
 export function noteAbsurd(): void {
@@ -461,10 +462,8 @@ export function currentRepriceMs(): number {
   const target = paperConfig().repriceMs;
   s.repriceTargetMs = target;
   if (Date.now() < (s.repriceBackoffUntil ?? 0) || dexCallsLastMinute() >= 120 || dexscreenerPausedMs() > 0) {
-    s.repriceActualMs = Math.max(2_000, target);
-    return s.repriceActualMs;
+    return Math.max(2_000, target);
   }
-  s.repriceActualMs = target;
   return target;
 }
 
@@ -482,11 +481,13 @@ export function noteReprice(input: {
   s.positions = input.positions;
   if (input.rateLimited) {
     s.repriceRateLimited = (s.repriceRateLimited ?? 0) + 1;
-    s.repriceActualMs = Math.max(2_000, target * 2);
     s.repriceBackoffUntil = Date.now() + 30_000;
-    return;
   }
-  s.repriceActualMs = target;
+}
+
+export function noteRepriceInterval(intervalMs: number): void {
+  const s = state();
+  if (intervalMs > 0) s.repriceActualMs = intervalMs;
 }
 
 const reconcileFlag = globalThis as typeof globalThis & { __radarPaperReconciled?: boolean };

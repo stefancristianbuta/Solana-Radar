@@ -76,24 +76,29 @@ async function clearPaperData(): Promise<void> {
   runtime.__radarPaperNotes = [];
 }
 
-async function runPaperReset(): Promise<void> {
-  if (resetVersion(await kvGet(VERSION_KEY)) >= PAPER_RESET_VERSION) return;
-  if (!(await holdsPaperLease()) && !(await acquirePaperLease())) return;
-  if (!(await holdsPaperLease())) return;
+async function runPaperReset(): Promise<boolean> {
+  if (resetVersion(await kvGet(VERSION_KEY)) >= PAPER_RESET_VERSION) return true;
+  if (!(await holdsPaperLease()) && !(await acquirePaperLease())) return false;
+  if (!(await holdsPaperLease())) return false;
   await archivePaperData();
   await clearPaperData();
   const at = new Date().toISOString();
   await kvSet(AT_KEY, at);
   await kvSet(VERSION_KEY, String(PAPER_RESET_VERSION));
   log("info", "paper", "reset_v2", { at, version: PAPER_RESET_VERSION });
+  return true;
 }
 
 export function ensurePaperReset(): Promise<void> {
   if (!g.__radarPaperReset) {
-    g.__radarPaperReset = runPaperReset().catch((err) => {
-      g.__radarPaperReset = undefined;
-      throw err;
-    });
+    g.__radarPaperReset = runPaperReset()
+      .then((done) => {
+        if (!done) g.__radarPaperReset = undefined;
+      })
+      .catch((err) => {
+        g.__radarPaperReset = undefined;
+        throw err;
+      });
   }
   return g.__radarPaperReset;
 }

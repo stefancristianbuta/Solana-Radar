@@ -5,7 +5,7 @@ import { recordFailure, recordSuccess } from "../telemetry/registry";
 import type { RadarToken } from "../types";
 import { paperConfig, viennaSessionKey } from "./config";
 import { getExecutor } from "./executor";
-import { rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
+import { absurdPaperMultiple, fillPaperLiquidity, rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
 import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
 import { deskUnavailableFields, holdMsFor, positionSolFor, rankCandidate, STRATEGIES, strategyRejectReason } from "./strategies";
 import {
@@ -72,6 +72,7 @@ const g = globalThis as typeof globalThis & {
   __radarPaperReprice?: boolean;
   __radarPaperRepriceAt?: number;
   __radarPaperLoops?: boolean;
+  __radarPaperRepriceStartedAt?: number;
   __radarPaperRuntime?: PaperRuntime;
   __radarPaperNotes?: { text: string; mint?: string }[];
 };
@@ -318,7 +319,7 @@ async function manageOpen(
     const token = live.get(position.mint);
     const quote = fetched.get(position.mint);
     const fresh = Boolean(quote && !quote.poolGone && quote.priceUsd) || Boolean(token);
-    const liq = quote?.liquidityUsd ?? token?.liquidityUsd ?? null;
+    const liq = fillPaperLiquidity(quote?.liquidityUsd, token?.liquidityUsd, position.last_liq);
     const rawPrice = quote?.priceUsd ?? token?.priceUsd ?? null;
     if (quote?.poolGone && !token) {
       noteConfirmedRug();
@@ -337,7 +338,8 @@ async function manageOpen(
     }
     const price = sanePaperPrice(rawPrice, liq, position.entry_price_usd);
     if (price == null) {
-      if (fresh && rawPrice != null) {
+      const absurd = rawPrice != null && absurdPaperMultiple(rawPrice, position.entry_price_usd);
+      if (absurd || (fresh && rawPrice != null && liq != null && liq < 500)) {
         noteAbsurd();
         await exitZero(position, solUsd, "absurd_price");
         continue;
@@ -793,7 +795,13 @@ export async function repricePaperPositions(): Promise<void> {
       open.map((row) => row.mint),
       { fresh: true },
     );
-    await manageOpen(open, new Map(), solUsd, fetched.quotes);
+    const { getCachedToken } = await import("../feed");
+    const live = new Map<string, RadarToken>();
+    for (const row of open) {
+      const token = getCachedToken(row.mint)?.token;
+      if (token) live.set(row.mint, token);
+    }
+    await manageOpen(open, live, solUsd, fetched.quotes);
     g.__radarPaperRepriceAt = Date.now();
     const stillOpen = await db.all<PositionRow>("SELECT * FROM paper_positions WHERE status = 'open'");
     const quotes: PositionQuote[] = stillOpen.map((row) => {
@@ -830,20 +838,32 @@ export function startPaperLoops(): void {
   if (g.__radarPaperLoops) return;
   g.__radarPaperLoops = true;
   const loop = async () => {
-    const { currentRepriceMs } = await import("./telemetry");
-    const wait = currentRepriceMs();
+    const started = Date.now();
+    const previous = g.__radarPaperRepriceStartedAt ?? 0;
+    g.__radarPaperRepriceStartedAt = started;
+    const { currentRepriceMs, noteRepriceInterval } = await import("./telemetry");
+    if (previous > 0) noteRepriceInterval(started - previous);
     try {
       await repricePaperPositions();
     } catch {
       // Next interval retries.
     }
+    const target = currentRepriceMs();
+    const wait = Math.max(0, target - (Date.now() - started));
     setTimeout(() => {
       void loop();
     }, wait);
   };
   void loop();
   setInterval(() => {
-    void import("./lease").then(({ heartbeatPaperLease }) => heartbeatPaperLease()).catch(() => undefined);
+    void import("./lease")
+      .then(async ({ heartbeatPaperLease }) => {
+        if (await heartbeatPaperLease()) {
+          const { ensurePaperReset } = await import("./reset");
+          await ensurePaperReset();
+        }
+      })
+      .catch(() => undefined);
   }, 2_000);
 }
 
