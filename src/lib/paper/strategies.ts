@@ -115,7 +115,6 @@ export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: Pap
     if (liq < cfg.safeMinLiq) return "liquidity";
     const top10 = top10Of(subject);
     if (top10 == null || top10 >= cfg.safeMaxTop10) return "top10";
-    if (subject.ageMs != null && subject.ageMs > cfg.maxAgeMs) return "too_old";
     return null;
   }
 
@@ -146,7 +145,6 @@ export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: Pap
   if (subject.rugRisk === "high") return "risk";
   if (!subject.heuristics.realTraderLike || subject.heuristics.botLike || subject.heuristics.washLike) return "risk";
   if (liq < 8_000) return "liquidity";
-  if (subject.ageMs != null && subject.ageMs > cfg.maxAgeMs) return "too_old";
   return null;
 }
 
