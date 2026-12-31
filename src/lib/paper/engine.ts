@@ -266,42 +266,50 @@ async function sellPosition(
   const pnl = fill.solAmount - costPortion;
   const remaining = Math.max(0, position.remaining_qty - qty);
   const now = new Date().toISOString();
-  await db.run("UPDATE paper_accounts SET cash_sol = cash_sol + $2, updated_at = $3 WHERE strategy = $1", [
-    position.strategy,
-    fill.solAmount,
-    now,
-  ]);
-  await db.run(
-    `UPDATE paper_positions SET remaining_qty = $2, last_price_usd = $3, last_liq = $4, last_mark_at = $5,
-      status = $6, closed_at = $7, exit_reason = $8, pnl_sol = COALESCE(pnl_sol, 0) + $9, took_profit = $10
-     WHERE id = $1`,
-    [
-      position.id,
-      remaining,
-      priceUsd,
-      liquidityUsd,
+  await db.transaction(async (tx) => {
+    await tx.run("UPDATE paper_accounts SET cash_sol = cash_sol + $2, updated_at = $3 WHERE strategy = $1", [
+      position.strategy,
+      fill.solAmount,
       now,
-      close || remaining <= 0 ? "closed" : "open",
-      close || remaining <= 0 ? now : null,
-      close || remaining <= 0 ? reason : null,
-      pnl,
-      position.took_profit,
-    ],
-  );
-  await recordTrade({
-    strategy: position.strategy,
-    mint: position.mint,
-    symbol: position.symbol,
-    logo: position.logo_url,
-    side: "sell",
-    reason,
-    priceUsd: fill.priceUsd,
-    solAmount: fill.solAmount,
-    tokenAmount: qty,
-    feeSol: fill.feeSol,
-    slippageBps: fill.slippageBps,
-    pnlSol: pnl,
-    strategyVersion: position.strategy_version,
+    ]);
+    await tx.run(
+      `UPDATE paper_positions SET remaining_qty = $2, last_price_usd = $3, last_liq = $4, last_mark_at = $5,
+        status = $6, closed_at = $7, exit_reason = $8, pnl_sol = COALESCE(pnl_sol, 0) + $9, took_profit = $10
+       WHERE id = $1`,
+      [
+        position.id,
+        remaining,
+        priceUsd,
+        liquidityUsd,
+        now,
+        close || remaining <= 0 ? "closed" : "open",
+        close || remaining <= 0 ? now : null,
+        close || remaining <= 0 ? reason : null,
+        pnl,
+        position.took_profit,
+      ],
+    );
+    await recordTrade({
+      strategy: position.strategy,
+      mint: position.mint,
+      symbol: position.symbol,
+      logo: position.logo_url,
+      side: "sell",
+      reason,
+      priceUsd: fill.priceUsd,
+      solAmount: fill.solAmount,
+      tokenAmount: qty,
+      feeSol: fill.feeSol,
+      slippageBps: fill.slippageBps,
+      pnlSol: pnl,
+      strategyVersion: position.strategy_version,
+    }, tx);
+    if ((close || remaining <= 0) && position.creator && RUG_EXIT_REASONS.has(reason)) {
+      await tx.run(
+        "INSERT INTO paper_burned_devs (wallet, mint, burned_at, reason) VALUES ($1, $2, $3, $4) ON CONFLICT (wallet) DO NOTHING",
+        [position.creator, position.mint, now, reason],
+      );
+    }
   });
   position.remaining_qty = remaining;
   noteExit(position.strategy, reason);
