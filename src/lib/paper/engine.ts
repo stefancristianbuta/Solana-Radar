@@ -3,7 +3,7 @@ import { deliverTelegram, escapeHtml, telegramKeyboard } from "../telegram";
 import { log } from "../telemetry/log";
 import { recordFailure, recordSuccess } from "../telemetry/registry";
 import type { RadarToken } from "../types";
-import { paperConfig, viennaSessionKey } from "./config";
+import { paperConfig, paperConfigFingerprint, viennaSessionKey } from "./config";
 import { getExecutor } from "./executor";
 import { absurdPaperMultiple, fillPaperLiquidity, rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
 import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
@@ -218,14 +218,9 @@ async function recordTrade(row: {
 const RUG_EXIT_REASONS = new Set(["rug", "flash_crash", "fast_liquidity_drain"]);
 
 async function paperStrategyVersion(): Promise<string> {
+  const version = `paper_v2:${paperConfigFingerprint(paperConfig())}`;
   const existing = await kvGet("paper_strategy_version");
-  if (existing) {
-    const { setPaperStrategyVersion } = await import("./telemetry");
-    setPaperStrategyVersion(existing);
-    return existing;
-  }
-  const version = `antirug_v1:${new Date().toISOString()}`;
-  await kvSet("paper_strategy_version", version);
+  if (existing !== version) await kvSet("paper_strategy_version", version);
   const { setPaperStrategyVersion } = await import("./telemetry");
   setPaperStrategyVersion(version);
   return version;
