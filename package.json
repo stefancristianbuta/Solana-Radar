@@ -7,7 +7,8 @@
     "dev": "next dev --hostname 0.0.0.0 --port 3000",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --experimental-strip-types --import ./scripts/register-ts.mjs --test src/lib/paper/telemetry.test.ts"
   },
   "dependencies": {
     "next": "^15.3.5",

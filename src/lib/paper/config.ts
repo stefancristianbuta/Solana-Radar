@@ -23,6 +23,7 @@ export interface PaperConfig {
   entryDelayBps: number;
   telegramMaxPerHour: number;
   safeMinScore: number;
+  safe65MinScore: number;
   safeMinLiq: number;
   safeMaxTop10: number;
   momentumMinScore: number;
@@ -65,8 +66,8 @@ export function paperConfig(): PaperConfig {
     enabled: flag("PAPER_TRADING_ENABLED", true),
     telegramEnabled: flag("PAPER_TELEGRAM_ENABLED", true),
     startingSol: num("PAPER_STARTING_SOL", 10),
-    positionSol: num("PAPER_POSITION_SOL", 0.25),
-    baselinePositionSol: num("PAPER_BASELINE_POSITION_SOL", 0.1),
+    positionSol: num("PAPER_POSITION_SOL", 1),
+    baselinePositionSol: num("PAPER_BASELINE_POSITION_SOL", 1),
     maxOpen: Math.max(1, Math.round(num("PAPER_MAX_OPEN", 4))),
     baselineMaxOpen: Math.max(1, Math.round(num("PAPER_BASELINE_MAX_OPEN", 8))),
     cooldownMs: Math.max(0, num("PAPER_COOLDOWN_MS", 90_000)),
@@ -86,6 +87,7 @@ export function paperConfig(): PaperConfig {
     entryDelayBps: num("PAPER_ENTRY_DELAY_BPS", 40),
     telegramMaxPerHour: Math.max(1, Math.round(num("PAPER_TELEGRAM_MAX_PER_HOUR", 12))),
     safeMinScore: num("PAPER_SAFE_MIN_SCORE", 70),
+    safe65MinScore: num("PAPER_SAFE65_MIN_SCORE", 65),
     safeMinLiq: num("PAPER_SAFE_MIN_LIQ", 10_000),
     safeMaxTop10: num("PAPER_SAFE_MAX_TOP10", 25),
     momentumMinScore: num("PAPER_MOMENTUM_MIN_SCORE", 0),

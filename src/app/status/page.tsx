@@ -162,7 +162,7 @@ function PaperTelemetry({ data }: { data: unknown }) {
     degradedReasons: string[];
     status: string;
     positions: { strategy: string; symbol: string | null; mint: string; quoteAgeMs: number | null; source: string; stale: boolean }[];
-    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number> }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; whyNoTrades: string | null }>;
+    books: Record<string, { lastTick: { candidates: number; entries: number; rejections: Record<string, number>; exits: Record<string, number>; unavailable?: Record<string, number> }; sinceBoot: { entries: number; exits: Record<string, number>; rejections: Record<string, number> }; whyNoTrades: string | null }>;
   };
   return (
     <div className="mt-3 space-y-2 text-xs text-white/60">
@@ -184,6 +184,12 @@ function PaperTelemetry({ data }: { data: unknown }) {
         <div key={book} className="rounded-2xl bg-white/5 p-2">
           <div className="font-semibold text-white/80">
             {book}: {stats.lastTick.candidates} candidates, {stats.lastTick.entries} entries last tick, {stats.sinceBoot.entries} entries since boot
+          </div>
+          <div className="mt-1 text-white/45">
+            unavailable_field_ignored:{" "}
+            {Object.entries(stats.lastTick.unavailable ?? {})
+              .map(([field, count]) => `${field} ${count}`)
+              .join(" · ") || "none"}
           </div>
           <div className="mt-1 text-white/45">
             Rejected:{" "}

@@ -3,21 +3,32 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { TokenLogo } from "@/components/TokenLogo";
-import type { PaperPayload, PaperPositionView } from "@/lib/paper/report";
+import type { PaperClosedView, PaperPayload, PaperPositionView, PaperStrategyView } from "@/lib/paper/report";
 
-function sol(n: number | null | undefined): string {
+function sol(n: number | null | undefined, digits = 3): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n.toFixed(digits);
+}
+
+function signedSol(n: number | null | undefined, digits = 3): string {
   if (n == null || !Number.isFinite(n)) return "—";
   const sign = n > 0 ? "+" : "";
-  return `${sign}${n.toFixed(3)} SOL`;
+  return `${sign}${n.toFixed(digits)}`;
+}
+
+function pct(n: number | null | undefined, digits = 1): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  const sign = n > 0 ? "+" : "";
+  return `${sign}${n.toFixed(digits)}%`;
 }
 
 function tone(n: number | null | undefined): string {
-  if (n == null || !Number.isFinite(n) || n === 0) return "text-white";
+  if (n == null || !Number.isFinite(n) || n === 0) return "text-white/80";
   return n < 0 ? "text-rose" : "text-mint";
 }
 
 function held(ms: number): string {
-  const min = Math.floor(ms / 60_000);
+  const min = Math.max(0, Math.floor(ms / 60_000));
   if (min < 60) return `${min}m`;
   return `${Math.floor(min / 60)}h ${min % 60}m`;
 }
@@ -25,13 +36,67 @@ function held(ms: number): string {
 function px(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
   if (n >= 1) return `$${n.toFixed(4)}`;
-  return `$${n.toExponential(2)}`;
+  const exp = Math.floor(Math.log10(Math.abs(n) || 1));
+  const decimals = Math.min(10, Math.max(4, -exp + 3));
+  return `$${n.toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "")}`;
+}
+
+function mcap(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n) || n <= 0) return "—";
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `$${(n / 1_000).toFixed(1)}k`;
+  return `$${Math.round(n)}`;
+}
+
+function usd(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return `$${Math.round(n).toLocaleString()}`;
+}
+
+function exitTag(reason: string | null): string {
+  switch (reason) {
+    case "stop_loss":
+      return "SL";
+    case "ladder_2x":
+      return "TP 2x";
+    case "ladder_4x":
+      return "TP 4x";
+    case "ladder_8x":
+      return "TP 8x";
+    case "trailing_stop":
+      return "Trail";
+    case "time_stop":
+      return "Time";
+    case "liquidity_drain":
+      return "Drain";
+    case "rug":
+      return "Rug";
+    case "stale_haircut":
+      return "Stale";
+    case "absurd_price":
+      return "Bad px";
+    case "stop_total":
+      return "Stop";
+    case "data_error":
+      return "Data";
+    default:
+      return reason ? reason.replaceAll("_", " ") : "—";
+  }
+}
+
+function modeLabel(mode: string | undefined): string {
+  if (mode === "paused") return "Pauză";
+  if (mode === "stopped") return "Stop";
+  return "Active";
 }
 
 export default function PaperPage() {
   const [data, setData] = useState<PaperPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [book, setBook] = useState("all");
+  const [tab, setTab] = useState<"open" | "hist">("open");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,6 +129,11 @@ export default function PaperPage() {
     return book === "all" ? rows : rows.filter((row) => row.strategy === book);
   }, [data, book]);
 
+  const history = useMemo(() => {
+    const rows = data?.closed ?? [];
+    return book === "all" ? rows : rows.filter((row) => row.strategy === book);
+  }, [data, book]);
+
   const requestControl = async (action: "pause" | "stop" | "resume") => {
     setNotice(null);
     const res = await fetch("/api/paper/control", {
@@ -72,153 +142,306 @@ export default function PaperPage() {
       body: JSON.stringify({ action }),
     });
     const json = (await res.json()) as { error?: string };
-    setNotice(res.ok ? "Confirmation sent to the owner Telegram chat. Nothing changes until it is confirmed." : json.error || "Request failed");
+    setNotice(res.ok ? "Confirmă în Telegram. Nimic nu se schimbă până atunci." : json.error || "Request failed");
   };
 
   const control = data?.control;
-  const modeLabel = control?.mode === "paused" ? "Paused" : control?.mode === "stopped" ? "Stopped" : "Active";
+  const equity = data?.summary.equitySol ?? 0;
+  const starting = (data?.strategies ?? []).reduce((sum, row) => sum + row.startingSol, 0);
+  const allTimePnl = data ? equity - starting : null;
+  const todayPnl = data?.summary.realizedTodaySol ?? null;
+  const usdBal = data?.solUsd != null ? equity * data.solUsd : null;
+  const mode = control?.envDisabled ? "stopped" : control?.mode;
+  const statsBooks = book === "all" ? data?.strategies ?? [] : (data?.strategies ?? []).filter((row) => row.id === book);
 
   return (
-    <main className="safe-bottom safe-top px-4 pt-4">
-      <h1 className="text-3xl font-bold">Paper</h1>
-      <p className="mt-1 text-sm text-white/50">Virtual SOL only. No wallet, no swaps.</p>
-      <p className="mt-2 text-xs text-rose/90">
-        Public memecoin studies find most strategies lose after costs. A red number is a loss. Compare every book with Baseline before treating a green result as an edge.
-      </p>
-
-      {data?.summary && (
-        <section className="mt-3 grid grid-cols-2 gap-2">
-          <Stat label="Equity" value={`${data.summary.equitySol.toFixed(2)} SOL`} />
-          <Stat label="Open" value={String(data.summary.openPositions)} />
-          <Stat label="Unrealized" value={sol(data.summary.unrealizedSol)} toneClass={tone(data.summary.unrealizedSol)} />
-          <Stat label="Realized today" value={sol(data.summary.realizedTodaySol)} toneClass={tone(data.summary.realizedTodaySol)} />
-          <Stat label="Realized all-time" value={sol(data.summary.realizedAllTimeSol)} toneClass={tone(data.summary.realizedAllTimeSol)} />
-          <Stat label="Win rate" value={data.summary.winRate == null ? "—" : `${Math.round(data.summary.winRate * 100)}%`} />
-        </section>
-      )}
-
-      <section className="glass mt-3 rounded-3xl p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs uppercase tracking-wide text-white/40">Control</div>
-            <div className="text-lg font-semibold">{modeLabel}</div>
+    <main className="safe-bottom safe-top">
+      <header className="feed-header sticky top-0 z-30 px-3 pb-2 pt-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">Paper · SOL</div>
+            <div className="font-mono text-[26px] font-medium leading-none tabular tracking-tight">
+              {data ? sol(equity, 2) : "—"}
+            </div>
+            <div className="mt-1 font-mono text-[11px] tabular text-white/45">{usd(usdBal)}</div>
           </div>
-          <div className="text-right text-[11px] text-white/45">
-            {control?.envDisabled ? "Env kill switch" : control?.by ? `${control.by}` : "default"}
-            {control?.at ? ` · ${new Date(control.at).toLocaleString()}` : ""}
+          <div className="flex flex-col items-end gap-1.5">
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                mode === "paused" ? "bg-amber/15 text-amber" : mode === "stopped" ? "bg-rose/20 text-rose" : "bg-mint/15 text-mint"
+              }`}
+            >
+              {modeLabel(mode)}
+            </span>
+            <div className="flex gap-1">
+              <Ctrl label="Pauză" onClick={() => void requestControl("pause")} />
+              <Ctrl label="Stop" tone="rose" onClick={() => void requestControl("stop")} />
+              <Ctrl label="Resume" tone="mint" onClick={() => void requestControl("resume")} />
+            </div>
           </div>
         </div>
-        <p className="mt-2 text-xs text-white/45">Buttons only ask Telegram. The owner chat must confirm within 2 minutes.</p>
-        <div className="mt-3 flex gap-2">
-          <button className="rounded-full bg-white/10 px-3 py-2 text-xs font-semibold" onClick={() => void requestControl("pause")}>Pauză</button>
-          <button className="rounded-full bg-rose/20 px-3 py-2 text-xs font-semibold text-rose" onClick={() => void requestControl("stop")}>Stop total</button>
-          <button className="rounded-full bg-mint/15 px-3 py-2 text-xs font-semibold text-mint" onClick={() => void requestControl("resume")}>Resume</button>
+        <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[12px] tabular">
+          <Metric label="Azi" value={signedSol(todayPnl, 3)} className={tone(todayPnl)} />
+          <Metric label="PnL" value={signedSol(allTimePnl, 3)} className={tone(allTimePnl)} />
+          <Metric label="Open" value={data ? String(data.summary.openPositions) : "—"} />
         </div>
-        {control?.pending && <p className="mt-2 text-xs text-amber-200">Waiting for Telegram confirmation of {control.pending.action}.</p>}
-        {notice && <p className="mt-2 text-xs text-white/60">{notice}</p>}
-      </section>
+        {(control?.pending || notice) && (
+          <p className="mt-1.5 text-[11px] text-amber-200">
+            {control?.pending ? `Așteaptă confirmarea Telegram pentru ${control.pending.action}.` : notice}
+          </p>
+        )}
+        {error && <p className="mt-1.5 text-[11px] text-rose">{error}</p>}
+      </header>
 
-      {error && <p className="mt-2 text-xs text-rose">{error}</p>}
-
-      <section className="mt-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Active positions</h2>
-          <select value={book} onChange={(e) => setBook(e.target.value)} className="rounded-full bg-white/10 px-3 py-1 text-xs text-white">
-            <option value="all">All books</option>
-            {(data?.strategies ?? []).map((strategy) => (
-              <option key={strategy.id} value={strategy.id}>{strategy.label}</option>
-            ))}
-          </select>
-        </div>
-        <div className="mt-2 space-y-2">
-          {positions.map((position) => <PositionCard key={position.id} position={position} />)}
-          {data && positions.length === 0 && <p className="text-xs text-white/40">No open paper positions.</p>}
-        </div>
-      </section>
-
-      <div className="mt-4 space-y-3">
+      <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto px-3 pb-1">
+        <Chip active={book === "all"} label="All" value={allTimePnl != null && starting > 0 ? (allTimePnl / starting) * 100 : null} onClick={() => setBook("all")} />
         {(data?.strategies ?? []).map((strategy) => (
-          <section key={strategy.id} className="glass rounded-3xl p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold">{strategy.label}</h2>
-                <p className="mt-1 text-xs text-white/45">{strategy.summary}</p>
-                {strategy.whyNoTrades && <p className="mt-1 text-xs text-amber-200/80">{strategy.whyNoTrades}</p>}
-              </div>
-              <div className="text-right">
-                <div className={`text-sm font-semibold ${tone(strategy.equitySol - strategy.startingSol)}`}>{strategy.equitySol.toFixed(2)} SOL</div>
-                <div className={`text-[11px] ${tone(strategy.returnPct)}`}>{strategy.returnPct.toFixed(1)}%</div>
-              </div>
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-              <Stat label="Vs baseline" value={strategy.id === "baseline" ? "control" : strategy.edgeVsBaselinePct == null ? "—" : `${strategy.edgeVsBaselinePct.toFixed(1)} pt`} toneClass={tone(strategy.edgeVsBaselinePct)} />
-              <Stat label="Win rate" value={strategy.winRate == null ? "—" : `${Math.round(strategy.winRate * 100)}%`} />
-              <Stat label="Profit factor" value={strategy.profitFactor == null ? "—" : strategy.profitFactor.toFixed(2)} toneClass={strategy.profitFactor != null && strategy.profitFactor < 1 ? "text-rose" : undefined} />
-              <Stat label="Max drawdown" value={strategy.maxDrawdown == null ? "—" : `${(strategy.maxDrawdown * 100).toFixed(1)}%`} toneClass={strategy.maxDrawdown ? "text-rose" : undefined} />
-              <Stat label="Avg trade" value={sol(strategy.avgTradeSol)} toneClass={tone(strategy.avgTradeSol)} />
-              <Stat label="Median trade" value={sol(strategy.medianTradeSol)} toneClass={tone(strategy.medianTradeSol)} />
-              <Stat label="Realized" value={sol(strategy.realizedPnlSol)} toneClass={tone(strategy.realizedPnlSol)} />
-              <Stat label="Unrealized" value={sol(strategy.unrealizedPnlSol)} toneClass={tone(strategy.unrealizedPnlSol)} />
-            </div>
-          </section>
+          <Chip
+            key={strategy.id}
+            active={book === strategy.id}
+            label={strategy.label}
+            value={strategy.returnPct}
+            onClick={() => setBook(strategy.id)}
+          />
         ))}
       </div>
 
-      <section className="mt-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white/70">Trade history</h2>
-          <a href="/api/paper?format=csv" className="text-xs text-mint">CSV</a>
-        </div>
-        <div className="mt-2 space-y-2">
-          {(data?.trades ?? []).map((trade) => (
-            <Link key={trade.id} href={`/token/${trade.mint}`} className="glass flex items-center gap-3 rounded-3xl p-3">
-              <TokenLogo mint={trade.mint} symbol={trade.symbol || "?"} size={36} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-semibold">{trade.symbol} · {trade.side}</div>
-                <div className="text-[11px] text-white/45">{trade.strategy} · {trade.reason} · {new Date(trade.createdAt).toLocaleString()}</div>
-              </div>
-              <div className={`text-xs font-semibold ${tone(trade.pnlSol)}`}>{trade.pnlSol == null ? `${trade.solAmount.toFixed(2)} SOL` : sol(trade.pnlSol)}</div>
-            </Link>
+      <div className="mt-2 flex border-b border-white/10 px-3">
+        <Tab active={tab === "open"} label="Poziții" count={positions.length} onClick={() => setTab("open")} />
+        <Tab active={tab === "hist"} label="Istoric" count={history.length} onClick={() => setTab("hist")} />
+      </div>
+
+      {tab === "open" ? (
+        <section>
+          {positions.map((position) => (
+            <PositionRow
+              key={position.id}
+              position={position}
+              expanded={openId === position.id}
+              onToggle={() => setOpenId((current) => (current === position.id ? null : position.id))}
+            />
           ))}
-        </div>
+          {data && positions.length === 0 && <p className="px-3 py-8 text-center text-xs text-white/35">Nicio poziție deschisă.</p>}
+        </section>
+      ) : (
+        <section>
+          {history.map((row) => (
+            <HistoryRow key={row.id} row={row} />
+          ))}
+          {data && history.length === 0 && <p className="px-3 py-8 text-center text-xs text-white/35">Niciun trade închis.</p>}
+          <div className="px-3 py-2 text-right">
+            <a href="/api/paper?format=csv" className="text-[11px] text-mint">
+              CSV
+            </a>
+          </div>
+        </section>
+      )}
+
+      <section className="mx-3 mt-3 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
+        <button
+          type="button"
+          className="flex min-h-12 w-full items-center justify-between px-3 text-left"
+          onClick={() => setStatsOpen((open) => !open)}
+        >
+          <span className="text-sm font-semibold">Statistici</span>
+          <span className="text-xs text-white/40">{statsOpen ? "Ascunde" : "Arată"}</span>
+        </button>
+        {statsOpen && (
+          <div className="space-y-3 border-t border-white/10 px-3 py-3">
+            {statsBooks.map((strategy) => (
+              <BookStats key={strategy.id} strategy={strategy} />
+            ))}
+            <p className="text-[10px] leading-4 text-white/35">
+              Telemetrie completă pe <Link href="/status" className="text-mint">/status</Link>. Pierderile sunt în roșu. Compară fiecare book cu Baseline.
+            </p>
+          </div>
+        )}
       </section>
     </main>
   );
 }
 
-function PositionCard({ position }: { position: PaperPositionView }) {
+function Ctrl({ label, onClick, tone: kind }: { label: string; onClick: () => void; tone?: "rose" | "mint" }) {
+  const cls = kind === "rose" ? "bg-rose/20 text-rose" : kind === "mint" ? "bg-mint/15 text-mint" : "bg-white/10 text-white";
   return (
-    <Link href={`/token/${position.mint}`} className="glass block rounded-3xl p-3">
-      <div className="flex items-center gap-3">
-        <TokenLogo mint={position.mint} symbol={position.symbol || "?"} size={40} />
+    <button type="button" className={`min-h-10 rounded-full px-3 text-[11px] font-semibold ${cls}`} onClick={onClick}>
+      {label}
+    </button>
+  );
+}
+
+function Metric({ label, value, className }: { label: string; value: string; className?: string }) {
+  return (
+    <div>
+      <div className="text-[10px] uppercase tracking-wide text-white/35">{label}</div>
+      <div className={className ?? "text-white"}>{value}</div>
+    </div>
+  );
+}
+
+function Chip({
+  active,
+  label,
+  value,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  value: number | null;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex min-h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold ${
+        active ? "bg-white text-ink-950" : "bg-white/10 text-white/80"
+      }`}
+    >
+      <span>{label}</span>
+      <span className={`font-mono tabular ${active ? toneOnLight(value) : tone(value)}`}>{pct(value, 1)}</span>
+    </button>
+  );
+}
+
+function toneOnLight(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n) || n === 0) return "text-ink-950/70";
+  return n < 0 ? "text-rose" : "text-emerald-700";
+}
+
+function Tab({ active, label, count, onClick }: { active: boolean; label: string; count: number; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`min-h-11 flex-1 border-b-2 text-sm font-semibold ${active ? "border-mint text-white" : "border-transparent text-white/40"}`}
+    >
+      {label}
+      <span className="ml-1 font-mono text-[11px] tabular text-white/35">{count}</span>
+    </button>
+  );
+}
+
+function PositionRow({
+  position,
+  expanded,
+  onToggle,
+}: {
+  position: PaperPositionView;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const nextTp = position.nextTargetUsd == null ? "trail" : px(position.nextTargetUsd);
+  return (
+    <div className="border-b border-white/10">
+      <button type="button" onClick={onToggle} className="flex min-h-[68px] w-full items-center gap-2.5 px-3 py-2 text-left">
+        <TokenLogo mint={position.mint} symbol={position.symbol || "?"} size={34} />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold">{position.symbol} · {position.book}</div>
-          <div className="text-[11px] text-white/45">{new Date(position.openedAt).toLocaleString()} · held {held(position.heldMs)}</div>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="truncate text-[15px] font-semibold">{position.symbol || "UNKNOWN"}</div>
+            <div className={`font-mono text-[18px] font-semibold tabular ${tone(position.pnlPct)}`}>{pct(position.pnlPct)}</div>
+          </div>
+          <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[11px] tabular text-white/50">
+            <span>MC {mcap(position.currentMcap)}</span>
+            <span>
+              {sol(position.investedSol, 2)} → {sol(position.markSol, 3)}
+            </span>
+          </div>
+          <div className="mt-0.5 truncate text-[10px] text-white/35">
+            {position.book} · {held(position.heldMs)} · SL {px(position.stopPriceUsd)} · TP {nextTp}
+            {position.stale ? " · stale" : ""}
+          </div>
         </div>
-        <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${position.stale ? "bg-rose/20 text-rose" : "bg-mint/15 text-mint"}`}>
-          {position.stale ? "stale" : `${Math.round((position.quoteAgeMs ?? 0) / 1000)}s`}
-        </span>
-      </div>
-      <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-white/60">
-        <span>Entry {px(position.entryPriceUsd)} · {position.entryMcap == null ? "—" : `$${Math.round(position.entryMcap).toLocaleString()}`}</span>
-        <span>Now {px(position.lastPriceUsd)} · {position.currentMcap == null ? "—" : `$${Math.round(position.currentMcap).toLocaleString()}`}</span>
-        <span>Size {position.sizeSol.toFixed(3)} SOL</span>
-        <span className={tone(position.unrealizedSol)}>{sol(position.unrealizedSol)} · {position.unrealizedPct == null ? "—" : `${position.unrealizedPct.toFixed(1)}%`}</span>
-        <span>Realized {sol(position.realizedSol)}</span>
-        <span>SL {px(position.stopPriceUsd)}</span>
-        <span>Next {position.nextTargetUsd == null ? "trail" : px(position.nextTargetUsd)}</span>
-        <span>Trail {position.trailStopUsd == null ? "—" : px(position.trailStopUsd)}</span>
-        <span>Time stop {held(position.timeStopInMs)}</span>
+      </button>
+      {expanded && (
+        <div className="space-y-2 bg-white/[0.03] px-3 pb-3 pt-1 text-[11px] text-white/60">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono tabular">
+            <span>Entry {px(position.entryPriceUsd)}</span>
+            <span>MC {mcap(position.entryMcap)}</span>
+            <span>Now {px(position.lastPriceUsd)}</span>
+            <span>PnL {signedSol(position.pnlSol)} SOL</span>
+            <span>SL {px(position.stopPriceUsd)}</span>
+            <span>TP {nextTp}</span>
+            <span>Trail {position.trailStopUsd == null ? "—" : px(position.trailStopUsd)}</span>
+            <span>Time {held(position.timeStopInMs)}</span>
+            <span>Quote {position.quoteAgeMs == null ? "—" : `${Math.round(position.quoteAgeMs / 1000)}s`}</span>
+            <span>{position.quoteSource || "—"}</span>
+            <span>Book {position.book}</span>
+            <span>Realized {signedSol(position.realizedSol)}</span>
+          </div>
+          <div className="flex gap-2">
+            <Link href={`/token/${position.mint}`} className="min-h-10 flex-1 rounded-full bg-white/10 px-3 py-2 text-center text-xs font-semibold text-white">
+              Token
+            </Link>
+            <a
+              href={`https://dexscreener.com/solana/${position.mint}`}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-10 flex-1 rounded-full bg-white/10 px-3 py-2 text-center text-xs font-semibold text-white"
+            >
+              DexScreener
+            </a>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HistoryRow({ row }: { row: PaperClosedView }) {
+  return (
+    <Link href={`/token/${row.mint}`} className="flex min-h-[60px] items-center gap-2.5 border-b border-white/10 px-3 py-2">
+      <TokenLogo mint={row.mint} symbol={row.symbol || "?"} size={32} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="truncate text-[14px] font-semibold">{row.symbol || "UNKNOWN"}</div>
+          <div className={`font-mono text-[16px] font-semibold tabular ${tone(row.pnlPct)}`}>{pct(row.pnlPct)}</div>
+        </div>
+        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-white/45">
+          <span className="truncate">
+            {row.book} · {px(row.entryPriceUsd)} → {px(row.exitPriceUsd)}
+          </span>
+          <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white/70">{exitTag(row.exitReason)}</span>
+        </div>
       </div>
     </Link>
   );
 }
 
-function Stat({ label, value, toneClass }: { label: string; value: string; toneClass?: string }) {
+function BookStats({ strategy }: { strategy: PaperStrategyView }) {
+  const rejects = Object.entries(strategy.rejections ?? {}).sort((a, b) => b[1] - a[1]);
+  const skipped = Object.entries(strategy.unavailable ?? {}).sort((a, b) => b[1] - a[1]);
   return (
-    <div className="rounded-2xl bg-white/5 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wide text-white/35">{label}</div>
-      <div className={`font-semibold ${toneClass ?? ""}`}>{value}</div>
+    <div>
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="text-sm font-semibold">{strategy.label}</div>
+        <div className={`font-mono text-xs tabular ${tone(strategy.returnPct)}`}>
+          {sol(strategy.equitySol, 2)} · {pct(strategy.returnPct)}
+        </div>
+      </div>
+      <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] tabular text-white/60">
+        <span>Win {strategy.winRate == null ? "—" : `${Math.round(strategy.winRate * 100)}%`}</span>
+        <span className={strategy.profitFactor != null && strategy.profitFactor < 1 ? "text-rose" : undefined}>
+          PF {strategy.profitFactor == null ? "—" : strategy.profitFactor.toFixed(2)}
+        </span>
+        <span className={strategy.maxDrawdown ? "text-rose" : undefined}>
+          DD {strategy.maxDrawdown == null ? "—" : `${(strategy.maxDrawdown * 100).toFixed(1)}%`}
+        </span>
+        <span className={tone(strategy.edgeVsBaselinePct)}>
+          vs Base {strategy.id === "baseline" ? "control" : strategy.edgeVsBaselinePct == null ? "—" : `${strategy.edgeVsBaselinePct.toFixed(1)} pt`}
+        </span>
+      </div>
+      {strategy.whyNoTrades && <p className="mt-1 text-[11px] text-amber-200/80">{strategy.whyNoTrades}</p>}
+      {rejects.length > 0 && (
+        <p className="mt-1 text-[10px] leading-4 text-white/40">
+          {rejects.map(([reason, count]) => `${reason.replaceAll("_", " ")} ${count}`).join(" · ")}
+        </p>
+      )}
+      {skipped.length > 0 && (
+        <p className="mt-1 text-[10px] leading-4 text-white/30">
+          unavailable_field_ignored {skipped.map(([field, count]) => `${field} ${count}`).join(" · ")}
+        </p>
+      )}
     </div>
   );
 }

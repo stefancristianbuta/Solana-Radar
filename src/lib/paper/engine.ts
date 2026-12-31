@@ -7,7 +7,7 @@ import { paperConfig, viennaSessionKey } from "./config";
 import { getExecutor } from "./executor";
 import { rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
 import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
-import { holdMsFor, positionSolFor, rankCandidate, STRATEGIES, strategyRejectReason } from "./strategies";
+import { deskUnavailableFields, holdMsFor, positionSolFor, rankCandidate, STRATEGIES, strategyRejectReason } from "./strategies";
 import {
   beginPaperTick,
   finishPaperTick,
@@ -20,6 +20,8 @@ import {
   notePaperError,
   noteRejection,
   noteStaleReject,
+  noteUnavailable,
+  setBookLastEntry,
   noteStaleWriteOff,
   noteConfirmedRug,
   noteTelegram as noteTelegramStat,
@@ -465,7 +467,7 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
   for (const strategy of STRATEGIES) {
     const account = (await db.all<AccountRow>("SELECT strategy, cash_sol, starting_sol FROM paper_accounts WHERE strategy = $1", [strategy.id]))[0];
     const equity = await bookEquity(strategy.id, account?.cash_sol ?? 0, solUsd);
-    const size = positionSolFor(strategy.id, cfg, equity);
+    const size = positionSolFor(strategy.id, cfg);
     const open = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM paper_positions WHERE strategy = $1 AND status = 'open'", [strategy.id]);
     const cap = strategy.id === "baseline" ? cfg.baselineMaxOpen : strategy.id === "desk" ? cfg.deskMaxOpen : cfg.maxOpen;
     let slots = cap - Number(open[0]?.n ?? 0);
@@ -486,6 +488,9 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
         continue;
       }
       const reason = strategyRejectReason(strategy.id, token, cfg, burned);
+      if (strategy.id === "desk") {
+        for (const field of deskUnavailableFields(token)) noteUnavailable(strategy.id, field);
+      }
       if (reason) {
         noteRejection(strategy.id, reason);
         continue;
@@ -670,6 +675,10 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
         stale,
       };
     });
+    const lastEntries = await db.all<{ strategy: string; opened_at: string }>(
+      "SELECT strategy, MAX(opened_at) AS opened_at FROM paper_positions GROUP BY strategy",
+    );
+    for (const row of lastEntries) setBookLastEntry(row.strategy, row.opened_at);
     finishPaperTick(Date.now() - t0, quotes);
     await savePaperTelemetry();
     recordSuccess("paper", { latencyMs: Date.now() - t0, items: runtime.openPositions });
