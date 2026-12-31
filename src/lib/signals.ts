@@ -105,7 +105,12 @@ const alertState = globalThis as typeof globalThis & { __radarAlerted?: Set<stri
 
 function alerted(): Set<string> {
   if (!alertState.__radarAlerted) alertState.__radarAlerted = new Set();
-  return alertState.__radarAlerted;
+  const seen = alertState.__radarAlerted;
+  if (seen.size > 500) {
+    const extra = [...seen].slice(0, seen.size - 400);
+    for (const key of extra) seen.delete(key);
+  }
+  return seen;
 }
 
 export async function sendTelegram(alert: TelegramAlert, dedupeKey: string): Promise<boolean> {

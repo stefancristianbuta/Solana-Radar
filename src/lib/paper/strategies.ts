@@ -119,7 +119,7 @@ export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: Pap
     const trades = (window.buys ?? 0) + (window.sells ?? 0);
     const mcap = mcapOf(token);
     if (trades <= 0 || mcap <= 0 || h1.volumeUsd <= 0) return "no_momentum_data";
-    if (!momentumConfirmed(token, cfg)) return "no_momentum_data";
+    if (!momentumConfirmed(token, cfg)) return "momentum_below_threshold";
     return null;
   }
 
