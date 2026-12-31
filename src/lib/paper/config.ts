@@ -61,7 +61,7 @@ function flag(name: string, fallback: boolean): boolean {
 }
 
 export function paperConfig(): PaperConfig {
-  const maxAgeH = num("PAPER_MAX_AGE_H", num("TELEGRAM_MAX_AGE_H", 6));
+  const maxAgeH = num("PAPER_MAX_AGE_H", 6);
   const feeRaw = process.env.PAPER_FEE_BPS;
   return {
     enabled: flag("PAPER_TRADING_ENABLED", true),
