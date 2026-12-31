@@ -75,20 +75,13 @@ function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function envNum(name: string, fallback: number): number {
-  const raw = process.env[name];
-  if (raw == null || raw === "") return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : fallback;
-}
-
 export function isEarlyCoin(token: { marketCap?: number | null; fdv?: number | null; ageMs?: number | null }): boolean {
   const mc = token.marketCap ?? token.fdv ?? 0;
-  const maxMc = envNum("EARLY_MAX_MCAP", 2_000_000);
-  const maxAge = envNum("EARLY_MAX_AGE_MS", 7 * 24 * 3_600_000);
-  if (mc > maxMc) return false;
-  if (token.ageMs != null && token.ageMs > maxAge) return false;
-  return true;
+  const maxMcRaw = process.env.EARLY_MAX_MCAP;
+  const parsedMaxMc = maxMcRaw == null || maxMcRaw === "" ? 2_000_000 : Number(maxMcRaw);
+  const maxMc = Number.isFinite(parsedMaxMc) ? parsedMaxMc : 2_000_000;
+  // Age is intentionally not a discovery gate. Organic runners can emerge well after launch.
+  return mc <= maxMc;
 }
 
 function detectionSnapshot(token: RadarToken): string {
