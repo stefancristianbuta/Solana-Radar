@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { clsx } from "@/lib/format";
+import { clsx, formatViennaTime } from "@/lib/format";
 
 export function FeedHeader({
   updatedAt,
@@ -24,7 +24,7 @@ export function FeedHeader({
   }, []);
 
   const time = updatedAt
-    ? new Date(updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    ? formatViennaTime(updatedAt)
     : "—";
 
   return (

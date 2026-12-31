@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { TokenLogo } from "@/components/TokenLogo";
-import { usd } from "@/lib/format";
+import { formatViennaDateTime, usd } from "@/lib/format";
 import type { TrackRecordPayload } from "@/lib/history";
 
 export default function TrackPage() {
@@ -47,7 +47,7 @@ export default function TrackPage() {
             <TokenLogo mint={coin.mint} symbol={coin.symbol} />
             <div className="min-w-0 flex-1">
               <div className="font-semibold">{coin.symbol}</div>
-              <div className="text-xs text-white/45">{new Date(coin.detectedAt).toLocaleString()}</div>
+              <div className="text-xs text-white/45">{formatViennaDateTime(coin.detectedAt)}</div>
               <div className="mt-1 text-xs text-white/60">
                 In {usd(coin.mcapAtDetection)} · peak {usd(coin.peakMcap)} · now {usd(coin.currentMcap)}
                 {coin.rugRiskAtDetection ? ` · rug ${coin.rugRiskAtDetection}` : ""}
