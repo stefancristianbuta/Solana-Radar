@@ -113,7 +113,7 @@ function token(partial: Omit<Partial<RadarToken>, "safety"> & { safety?: Partial
     smartMoneyCount: 0,
     xMentions: null,
     ...rest,
-    safety: safety({ ...safetyPartial, ...(rest.safety ?? {}) }),
+    safety: safety(safetyPartial),
   };
 }
 
