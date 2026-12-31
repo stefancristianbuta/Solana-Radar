@@ -1,6 +1,6 @@
 import { applyFullSafety, getFullSafety } from "../safetyCache";
 import { fetchReportFresh, type RugFreshSnap } from "../sources/rugcheck";
-import type { RadarToken } from "../types";
+import type { RadarToken, TopHolder } from "../types";
 import { fetchPositionQuotes } from "./quotes";
 import type { StrategyId } from "./strategies";
 
@@ -50,6 +50,8 @@ export function cloneRadarToken(token: RadarToken): RadarToken {
     sources: [...(token.sources ?? [])],
     badges: (token.badges ?? []).map((badge) => ({ ...badge })),
     tags: (token.tags ?? []).map((tag) => ({ ...tag })),
+    poolAccounts: [...(token.poolAccounts ?? [])],
+    pools: (token.pools ?? []).map((pool) => ({ ...pool })),
     fieldSources: { ...token.fieldSources },
     safety: {
       ...token.safety,
@@ -97,7 +99,26 @@ export function applyFreshSnap(token: RadarToken, snap: RugFreshSnap): RadarToke
   if (snap.totalHolders != null) token.holdersCount = snap.totalHolders;
   if (snap.creator) token.creator = token.creator || snap.creator;
   if (snap.launchpad && !token.launchPlatform) token.launchPlatform = snap.launchpad;
+  if (snap.poolAccounts?.length) {
+    token.poolAccounts = [...new Set([...(token.poolAccounts ?? []), ...snap.poolAccounts])];
+  }
   return token;
+}
+
+export function poolAccountSet(token: RadarToken): Set<string> {
+  const out = new Set<string>();
+  const add = (value: string | null | undefined) => {
+    if (value) out.add(value);
+  };
+  add(token.pairAddress);
+  for (const pool of token.pools ?? []) add(pool.pairAddress);
+  for (const account of token.poolAccounts ?? []) add(account);
+  return out;
+}
+
+export function circulatingHolders(token: RadarToken): TopHolder[] {
+  const pools = poolAccountSet(token);
+  return (token.topHolders ?? []).filter((holder) => !pools.has(holder.address) && !(holder.owner && pools.has(holder.owner)));
 }
 
 export function hasRugcheckDanger(token: RadarToken): boolean {
@@ -109,15 +130,17 @@ export function hasRugcheckDanger(token: RadarToken): boolean {
 }
 
 export function top10Of(token: RadarToken): number | null {
-  if (token.safety.top10HolderPct != null) return token.safety.top10HolderPct;
-  const holders = token.topHolders ?? [];
-  if (!holders.length) return null;
-  return holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0);
+  const holders = circulatingHolders(token);
+  if (holders.length) return holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0);
+  if ((token.topHolders ?? []).length) return 0;
+  return token.safety.top10HolderPct;
 }
 
 export function top1Of(token: RadarToken): number | null {
-  if (token.safety.top1HolderPct != null) return token.safety.top1HolderPct;
-  return token.topHolders?.[0]?.pct ?? null;
+  const holders = circulatingHolders(token);
+  if (holders.length) return Math.max(...holders.map((holder) => holder.pct));
+  if ((token.topHolders ?? []).length) return 0;
+  return token.safety.top1HolderPct;
 }
 
 export function antiRugRejectReason(id: StrategyId, token: RadarToken, burned?: Set<string>): string | null {

@@ -102,6 +102,7 @@ export default function PaperPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [optimisticMode, setOptimisticMode] = useState<"active" | "stopped" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -130,10 +131,15 @@ export default function PaperPage() {
           repriceMs?: number;
           equitySol?: number;
           open?: PaperPositionView[];
+          resetAt?: string | null;
         };
         if (!alive || !live.open) return;
         setData((prev) => {
           if (!prev) return prev;
+          if (live.resetAt && live.resetAt !== prev.resetAt) {
+            void load();
+            return prev;
+          }
           const byId = new Map(live.open!.map((row) => [row.id, row]));
           return {
             ...prev,
@@ -205,6 +211,34 @@ export default function PaperPage() {
     }
   };
 
+  const requestReset = async () => {
+    if (busy) return;
+    if (!confirmReset) {
+      setConfirmReset(true);
+      setNotice(null);
+      window.setTimeout(() => setConfirmReset(false), 5_000);
+      return;
+    }
+    setConfirmReset(false);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/paper/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset" }),
+      });
+      const json = (await res.json()) as { error?: string; resetAt?: string | null; pending?: boolean; control?: PaperPayload["control"] };
+      if (!res.ok) throw new Error(json.error || "Reset failed");
+      const paper = await fetch("/api/paper", { cache: "no-store" });
+      if (paper.ok) setData((await paper.json()) as PaperPayload);
+      setNotice(json.pending ? "Reset queued" : "Reset complete");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Reset failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const control = data?.control;
   const equity = data?.summary.equitySol ?? 0;
   const starting = (data?.strategies ?? []).reduce((sum, row) => sum + row.startingSol, 0);
@@ -233,13 +267,22 @@ export default function PaperPage() {
               {control?.envDisabled ? "PAPER_TRADING_ENABLED off" : control?.by ? `${control.by}` : "default"}
               {control?.at ? ` · ${new Date(control.at).toLocaleString()}` : ""}
             </div>
-            <button
-              type="button"
-              className={`min-h-10 rounded-full px-4 text-[12px] font-semibold ${running ? "bg-rose/20 text-rose" : "bg-mint/15 text-mint"}`}
-              onClick={() => void toggleControl()}
-            >
-              {running ? "Stop" : "Start"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className={`min-h-10 rounded-full px-4 text-[12px] font-semibold ${running ? "bg-rose/20 text-rose" : "bg-mint/15 text-mint"}`}
+                onClick={() => void toggleControl()}
+              >
+                {running ? "Stop" : "Start"}
+              </button>
+              <button
+                type="button"
+                className={`min-h-10 rounded-full px-4 text-[12px] font-semibold ${confirmReset ? "bg-amber-300/20 text-amber-200" : "bg-white/10 text-white/80"}`}
+                onClick={() => void requestReset()}
+              >
+                {confirmReset ? "Confirmă" : "Reset"}
+              </button>
+            </div>
           </div>
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-[12px] tabular">

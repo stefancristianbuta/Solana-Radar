@@ -1,6 +1,6 @@
 import { isEarlyCoin } from "../history";
 import type { RadarToken, WindowStats } from "../types";
-import { antiRugRejectReason, copyWithSafetyCache, deskFailClosedReason, isPumpFunCoin, top10Of } from "./antirug";
+import { antiRugRejectReason, circulatingHolders, copyWithSafetyCache, deskFailClosedReason, isPumpFunCoin, top10Of } from "./antirug";
 import type { PaperConfig } from "./config";
 
 export type StrategyId = "baseline" | "safe" | "safe_65" | "momentum" | "survivor" | "organic" | "desk";
@@ -113,7 +113,7 @@ export function strategyRejectReason(id: StrategyId, token: RadarToken, cfg: Pap
     if (subject.score < minScore) return "score_too_low";
     if (subject.rugRisk !== "low" && subject.rugRisk !== "med") return "risk";
     if (liq < cfg.safeMinLiq) return "liquidity";
-    const top10 = subject.safety.top10HolderPct;
+    const top10 = top10Of(subject);
     if (top10 == null || top10 >= cfg.safeMaxTop10) return "top10";
     if (subject.ageMs != null && subject.ageMs > cfg.maxAgeMs) return "too_old";
     return null;
@@ -192,9 +192,9 @@ export function deskRejectReason(token: RadarToken, cfg: PaperConfig, burned?: S
 }
 
 function top10ExcludingCurve(token: RadarToken): number | null {
-  const holders = token.topHolders ?? [];
+  const holders = circulatingHolders(token);
   if (!holders.length) return token.safety.top10HolderPct;
-  if (token.graduated !== true) return token.safety.top10HolderPct;
+  if (token.graduated !== true) return top10Of(token);
   return holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0);
 }
 

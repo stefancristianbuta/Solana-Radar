@@ -174,6 +174,7 @@ export interface RadarToken {
   jupMcap: number | null;
   gtScore: number | null;
   pools: PoolInfo[];
+  poolAccounts: string[];
   safety: SafetyReport;
   heuristics: HeuristicReport;
   score: number;
