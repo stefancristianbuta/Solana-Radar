@@ -1,0 +1,201 @@
+import { applyFullSafety, getFullSafety } from "../safetyCache";
+import { fetchReportFresh, type RugFreshSnap } from "../sources/rugcheck";
+import type { RadarToken } from "../types";
+import { fetchPositionQuotes } from "./quotes";
+import type { StrategyId } from "./strategies";
+
+export const ANTIRUG_THRESHOLDS = {
+  lpLockedMinPct: 80,
+  insiderGraphMin: 100,
+  devHoldMaxPct: 10,
+  top10MaxPct: 45,
+  deskTop10MaxPct: 40,
+  top1MaxPct: 25,
+  thinLiqMcapRatio: 0.04,
+  flashDropPct: 15,
+  flashWindowMinMs: 10_000,
+  flashWindowMaxMs: 30_000,
+  freshReportTtlMs: 90_000,
+} as const;
+
+const DANGER_RISK =
+  /lp unlocked|single holder ownership|top 10 holders high ownership|top 10 high ownership|high ownership|low liquidity/i;
+
+const RING_MAX_SAMPLES = 32;
+const RING_MAX_POSITIONS = 64;
+
+interface RingSample {
+  t: number;
+  price: number;
+  liq: number | null;
+}
+
+const ringGlobal = globalThis as typeof globalThis & {
+  __radarPaperProtectiveRings?: Map<string, RingSample[]>;
+};
+
+function rings(): Map<string, RingSample[]> {
+  if (!ringGlobal.__radarPaperProtectiveRings) ringGlobal.__radarPaperProtectiveRings = new Map();
+  return ringGlobal.__radarPaperProtectiveRings;
+}
+
+export function isPumpFunCoin(token: Pick<RadarToken, "launchPlatform" | "address">): boolean {
+  const platform = (token.launchPlatform ?? "").trim().toLowerCase();
+  return platform === "pump.fun" || token.address.toLowerCase().endsWith("pump");
+}
+
+export function hydrateFromSafetyCache(token: RadarToken): RadarToken {
+  const snap = getFullSafety(token.address);
+  if (snap) applyFullSafety(token, snap);
+  return token;
+}
+
+export function applyFreshSnap(token: RadarToken, snap: RugFreshSnap): RadarToken {
+  token.safety = {
+    ...token.safety,
+    sources: token.safety.sources.includes("rugcheck") ? token.safety.sources : [...token.safety.sources, "rugcheck"],
+    creator: snap.creator ?? token.safety.creator,
+    creatorBalancePct: snap.creatorBalancePct ?? token.safety.creatorBalancePct,
+    lpLockedPct: snap.lpLockedPct ?? token.safety.lpLockedPct,
+    lpLockedOrBurned:
+      (snap.lpLockedPct ?? token.safety.lpLockedPct) == null
+        ? token.safety.lpLockedOrBurned
+        : (snap.lpLockedPct ?? token.safety.lpLockedPct)! >= 80,
+    top10HolderPct: snap.top10HolderPct ?? token.safety.top10HolderPct,
+    top1HolderPct: snap.top1HolderPct ?? token.safety.top1HolderPct,
+    totalHolders: snap.totalHolders ?? token.safety.totalHolders,
+    rugged: snap.rugged ?? token.safety.rugged,
+    risks: snap.risks.length ? snap.risks : token.safety.risks,
+    mintAuthorityRevoked: snap.mintAuthorityRevoked ?? token.safety.mintAuthorityRevoked,
+    freezeAuthorityRevoked: snap.freezeAuthorityRevoked ?? token.safety.freezeAuthorityRevoked,
+    graphInsidersDetected: snap.graphInsidersDetected ?? token.safety.graphInsidersDetected,
+    insiderNetworkCount: snap.insiderNetworkCount ?? token.safety.insiderNetworkCount,
+    riskScore: snap.riskScore ?? token.safety.riskScore,
+  };
+  if (snap.topHolders.length) token.topHolders = snap.topHolders;
+  if (snap.totalHolders != null) token.holdersCount = snap.totalHolders;
+  if (snap.creator) token.creator = token.creator || snap.creator;
+  if (snap.launchpad && !token.launchPlatform) token.launchPlatform = snap.launchpad;
+  return token;
+}
+
+export function hasRugcheckDanger(token: RadarToken): boolean {
+  return (token.safety.risks ?? []).some((risk) => {
+    const text = `${risk.name} ${risk.description ?? ""}`;
+    if (!DANGER_RISK.test(text)) return false;
+    const level = (risk.level || "").toLowerCase();
+    return level === "danger" || level === "warn" || level === "";
+  });
+}
+
+export function top10Of(token: RadarToken): number | null {
+  if (token.safety.top10HolderPct != null) return token.safety.top10HolderPct;
+  const holders = token.topHolders ?? [];
+  if (!holders.length) return null;
+  return holders.slice(0, 10).reduce((sum, holder) => sum + holder.pct, 0);
+}
+
+export function top1Of(token: RadarToken): number | null {
+  if (token.safety.top1HolderPct != null) return token.safety.top1HolderPct;
+  return token.topHolders?.[0]?.pct ?? null;
+}
+
+export function antiRugRejectReason(id: StrategyId, token: RadarToken, burned?: Set<string>): string | null {
+  if (id === "baseline") return null;
+  if (token.creator && burned?.has(token.creator)) return "burned_dev";
+  if (token.safety.jupiterSus === true) return "jupiter_sus";
+  if (hasRugcheckDanger(token)) return "rugcheck_danger";
+  if (!isPumpFunCoin(token)) {
+    const lp = token.safety.lpLockedPct;
+    if (lp == null || lp < ANTIRUG_THRESHOLDS.lpLockedMinPct) return "lp_unlocked";
+  }
+  if ((token.safety.graphInsidersDetected ?? 0) >= ANTIRUG_THRESHOLDS.insiderGraphMin) return "insider_graph";
+  if (token.safety.creatorBalancePct != null && token.safety.creatorBalancePct > ANTIRUG_THRESHOLDS.devHoldMaxPct) {
+    return "dev_hold";
+  }
+  const top10Max = id === "desk" ? ANTIRUG_THRESHOLDS.deskTop10MaxPct : ANTIRUG_THRESHOLDS.top10MaxPct;
+  const top10 = top10Of(token);
+  const top1 = top1Of(token);
+  if ((top10 != null && top10 > top10Max) || (top1 != null && top1 > ANTIRUG_THRESHOLDS.top1MaxPct)) {
+    return "top_holder_concentration";
+  }
+  const mcap = token.marketCap ?? token.fdv;
+  if (token.liquidityUsd != null && mcap != null && mcap > 0 && token.liquidityUsd / mcap < ANTIRUG_THRESHOLDS.thinLiqMcapRatio) {
+    return "thin_liquidity_ratio";
+  }
+  return null;
+}
+
+export function deskFailClosedReason(token: RadarToken): string | null {
+  if (!token.safety.sources.includes("rugcheck")) return "missing_rug_report";
+  if (token.safety.creatorBalancePct == null) return "missing_dev_hold";
+  if (top10Of(token) == null) return "missing_top10";
+  if (token.holdersCount == null && token.safety.totalHolders == null) return "missing_holders";
+  return null;
+}
+
+export async function preEntryAntiRugCheck(
+  token: RadarToken,
+  id: StrategyId,
+  burned?: Set<string>,
+): Promise<string | null> {
+  if (id === "baseline") return null;
+  hydrateFromSafetyCache(token);
+  const snap = await fetchReportFresh(token.address, { priority: 12, timeoutMs: 8_000 });
+  if (!snap) return "missing_rug_report";
+  applyFreshSnap(token, snap);
+  try {
+    const fetched = await fetchPositionQuotes([token.address], { fresh: true });
+    const quote = fetched.quotes.get(token.address);
+    if (quote?.liquidityUsd != null) token.liquidityUsd = quote.liquidityUsd;
+    if (quote?.marketCap != null) token.marketCap = quote.marketCap;
+    if (quote?.priceUsd != null) token.priceUsd = quote.priceUsd;
+  } catch {
+    // Keep the candidate's last known liquidity if the quote refresh fails.
+  }
+  if (id === "desk") {
+    const missing = deskFailClosedReason(token);
+    if (missing) return missing;
+  }
+  return antiRugRejectReason(id, token, burned);
+}
+
+export function noteProtectiveSample(positionId: string, price: number, liq: number | null, now = Date.now()): void {
+  const store = rings();
+  const prev = store.get(positionId) ?? [];
+  prev.push({ t: now, price, liq });
+  const cutoff = now - ANTIRUG_THRESHOLDS.flashWindowMaxMs;
+  const trimmed = prev.filter((sample) => sample.t >= cutoff).slice(-RING_MAX_SAMPLES);
+  store.delete(positionId);
+  store.set(positionId, trimmed);
+  if (store.size > RING_MAX_POSITIONS) {
+    const oldest = store.keys().next().value;
+    if (oldest) store.delete(oldest);
+  }
+}
+
+export function protectiveExitReason(positionId: string, now = Date.now()): "flash_crash" | "fast_liquidity_drain" | null {
+  const samples = rings().get(positionId);
+  if (!samples || samples.length < 2) return null;
+  const newest = samples[samples.length - 1];
+  const oldest = samples[0];
+  if (now - oldest.t < ANTIRUG_THRESHOLDS.flashWindowMinMs) return null;
+  const window = samples.filter((sample) => now - sample.t <= ANTIRUG_THRESHOLDS.flashWindowMaxMs);
+  if (!window.length) return null;
+  const peakPrice = Math.max(...window.map((sample) => sample.price));
+  if (peakPrice > 0 && newest.price <= peakPrice * (1 - ANTIRUG_THRESHOLDS.flashDropPct / 100)) return "flash_crash";
+  const liqSamples = window.filter((sample) => sample.liq != null && sample.liq > 0);
+  if (liqSamples.length >= 2 && newest.liq != null && newest.liq > 0) {
+    const peakLiq = Math.max(...liqSamples.map((sample) => sample.liq as number));
+    if (peakLiq > 0 && newest.liq <= peakLiq * (1 - ANTIRUG_THRESHOLDS.flashDropPct / 100)) return "fast_liquidity_drain";
+  }
+  return null;
+}
+
+export function clearProtectiveBuffer(positionId: string): void {
+  rings().delete(positionId);
+}
+
+export function protectiveBufferCount(): number {
+  return rings().size;
+}

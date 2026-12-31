@@ -1,6 +1,6 @@
 import { getDb } from "../db";
 import { paperConfig } from "./config";
-import { ensureAccounts, paperRuntime } from "./engine";
+import { ensureAccounts, paperRuntime, readPaperStrategyVersion } from "./engine";
 import { sanePaperPrice, solUsdPrice } from "./prices";
 import { STRATEGIES } from "./strategies";
 import { paperWhyNoTrades, paperTelemetrySnapshot } from "./telemetry";
@@ -23,6 +23,7 @@ export interface PaperTrade {
   slippageBps: number;
   pnlSol: number | null;
   createdAt: string;
+  strategyVersion: string | null;
 }
 
 export interface PaperPositionView {
@@ -97,6 +98,9 @@ export interface PaperStrategyView {
   open: PaperPositionView[];
   rejections: Record<string, number>;
   unavailable: Record<string, number>;
+  exits: Record<string, number>;
+  statsBefore: { closed: number; realizedPnlSol: number; winRate: number | null };
+  statsAfter: { closed: number; realizedPnlSol: number; winRate: number | null };
 }
 
 export interface PaperPayload {
@@ -111,6 +115,7 @@ export interface PaperPayload {
   control: Awaited<ReturnType<typeof readPaperControl>>;
   resetAt: string | null;
   repriceMs: number;
+  strategyVersion: string | null;
   summary: {
     equitySol: number;
     unrealizedSol: number;
@@ -163,11 +168,22 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       entry_mcap: number | null;
       last_mark_at: string | null;
     }>("SELECT * FROM paper_positions WHERE strategy = $1 AND status = 'open' ORDER BY opened_at DESC", [strategy.id]);
-    const closedRows = await db.all<{ pnl_sol: number | null }>(
-      "SELECT pnl_sol FROM paper_positions WHERE strategy = $1 AND status = 'closed' AND COALESCE(exclude_from_stats, 0) = 0",
+    const closedRows = await db.all<{ pnl_sol: number | null; strategy_version: string | null }>(
+      "SELECT pnl_sol, strategy_version FROM paper_positions WHERE strategy = $1 AND status = 'closed' AND COALESCE(exclude_from_stats, 0) = 0",
       [strategy.id],
     );
     const pnls = closedRows.map((row) => n(row.pnl_sol)).sort((a, b) => a - b);
+    const splitStats = (rows: { pnl_sol: number | null }[]) => {
+      const values = rows.map((row) => n(row.pnl_sol));
+      const wins = values.filter((pnl) => pnl > 0).length;
+      return {
+        closed: values.length,
+        realizedPnlSol: values.reduce((sum, pnl) => sum + pnl, 0),
+        winRate: values.length ? wins / values.length : null,
+      };
+    };
+    const statsBefore = splitStats(closedRows.filter((row) => !row.strategy_version));
+    const statsAfter = splitStats(closedRows.filter((row) => Boolean(row.strategy_version)));
     const wins = pnls.filter((pnl) => pnl > 0);
     const losses = pnls.filter((pnl) => pnl < 0);
     const grossWin = wins.reduce((sum, pnl) => sum + pnl, 0);
@@ -252,6 +268,9 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       open,
       rejections: bookTel?.lastTick.rejections ?? {},
       unavailable: bookTel?.lastTick.unavailable ?? {},
+      exits: bookTel?.lastTick.exits ?? {},
+      statsBefore,
+      statsAfter,
     });
   }
   const baselineReturn = strategies.find((row) => row.id === "baseline")?.returnPct ?? 0;
@@ -274,6 +293,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
       slippage_bps: number;
       pnl_sol: number | null;
       created_at: string;
+      strategy_version: string | null;
     }>("SELECT * FROM paper_trades ORDER BY created_at DESC LIMIT $1", [Math.min(500, Math.max(1, limit))])
   ).map((row) => ({
     id: row.id,
@@ -290,6 +310,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     slippageBps: n(row.slippage_bps),
     pnlSol: row.pnl_sol == null ? null : n(row.pnl_sol),
     createdAt: row.created_at,
+    strategyVersion: row.strategy_version ?? null,
   }));
 
   const labels = new Map<string, string>(STRATEGIES.map((strategy) => [strategy.id, strategy.label]));
@@ -356,6 +377,7 @@ export async function getPaperReport(limit = 80): Promise<PaperPayload> {
     control: await readPaperControl(),
     resetAt: await paperResetAt(),
     repriceMs: paperTelemetrySnapshot().reprice.actualMs,
+    strategyVersion: (await readPaperStrategyVersion()) ?? paperTelemetrySnapshot().strategyVersion,
     summary: {
       equitySol: strategies.reduce((sum, book) => sum + book.equitySol, 0),
       unrealizedSol: strategies.reduce((sum, book) => sum + book.unrealizedPnlSol, 0),
@@ -385,7 +407,7 @@ export async function getPaperLive(): Promise<{
 }
 
 export function paperTradesCsv(trades: PaperTrade[]): string {
-  const header = "createdAt,strategy,side,reason,symbol,mint,priceUsd,solAmount,tokenAmount,feeSol,slippageBps,pnlSol";
+  const header = "createdAt,strategy,side,reason,symbol,mint,priceUsd,solAmount,tokenAmount,feeSol,slippageBps,pnlSol,strategyVersion";
   const lines = trades.map((trade) =>
     [
       trade.createdAt,
@@ -400,6 +422,7 @@ export function paperTradesCsv(trades: PaperTrade[]): string {
       trade.feeSol,
       trade.slippageBps,
       trade.pnlSol ?? "",
+      trade.strategyVersion ?? "",
     ].join(","),
   );
   return [header, ...lines].join("\n");

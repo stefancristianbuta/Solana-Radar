@@ -45,6 +45,7 @@ export interface PaperTelemetrySnapshot {
   status: "ok" | "degraded" | "disabled" | "idle";
   positions: PositionQuote[];
   books: Record<string, BookState>;
+  strategyVersion: string | null;
   reprice: {
     targetMs: number;
     actualMs: number;
@@ -88,6 +89,7 @@ const g = globalThis as typeof globalThis & {
     repriceRateLimited: number;
     repriceLastAt: string | null;
     repriceBackoffUntil: number;
+    strategyVersion: string | null;
   };
 };
 
@@ -195,6 +197,7 @@ function emptyState() {
     repriceRateLimited: 0,
     repriceLastAt: null as string | null,
     repriceBackoffUntil: 0,
+    strategyVersion: null as string | null,
   };
 }
 
@@ -417,6 +420,10 @@ function degradedReasons(snapshotPositions: PositionQuote[]): string[] {
   return [...new Set(reasons)];
 }
 
+export function setPaperStrategyVersion(version: string | null): void {
+  state().strategyVersion = version;
+}
+
 export function paperTelemetrySnapshot(): PaperTelemetrySnapshot {
   const cfg = paperConfig();
   const s = state();
@@ -446,6 +453,7 @@ export function paperTelemetrySnapshot(): PaperTelemetrySnapshot {
     status,
     positions: s.positions,
     books: s.books,
+    strategyVersion: s.strategyVersion ?? null,
     reprice: {
       targetMs: s.repriceTargetMs ?? paperConfig().repriceMs,
       actualMs: s.repriceActualMs ?? paperConfig().repriceMs,

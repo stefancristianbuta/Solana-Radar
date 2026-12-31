@@ -27,6 +27,7 @@ export interface JupToken {
   organicScoreLabel?: string;
   firstPool?: { id?: string; createdAt?: string };
   audit?: {
+    isSus?: boolean;
     mintAuthorityDisabled?: boolean;
     freezeAuthorityDisabled?: boolean;
     topHoldersPercentage?: number;

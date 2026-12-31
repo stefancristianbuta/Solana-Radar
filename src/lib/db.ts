@@ -160,6 +160,8 @@ const MIGRATIONS = [
     holder TEXT NOT NULL,
     heartbeat_at TEXT NOT NULL
   )`,
+  `ALTER TABLE paper_positions ADD COLUMN strategy_version TEXT`,
+  `ALTER TABLE paper_trades ADD COLUMN strategy_version TEXT`,
 ];
 
 const g = globalThis as typeof globalThis & {

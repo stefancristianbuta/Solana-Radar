@@ -7,6 +7,13 @@ import { paperConfig, viennaSessionKey } from "./config";
 import { getExecutor } from "./executor";
 import { absurdPaperMultiple, fillPaperLiquidity, rugCollapsed, sanePaperPrice, solUsdPrice } from "./prices";
 import { fetchPositionQuotes, type PositionQuoteFetch } from "./quotes";
+import {
+  clearProtectiveBuffer,
+  hydrateFromSafetyCache,
+  noteProtectiveSample,
+  preEntryAntiRugCheck,
+  protectiveExitReason,
+} from "./antirug";
 import { deskUnavailableFields, holdMsFor, positionSolFor, rankCandidate, STRATEGIES, strategyRejectReason } from "./strategies";
 import {
   beginPaperTick,
@@ -57,6 +64,7 @@ interface PositionRow {
   ladder_step: number | null;
   entry_age_ms: number | null;
   creator: string | null;
+  strategy_version: string | null;
 }
 
 export interface PaperRuntime {
@@ -179,12 +187,13 @@ async function recordTrade(row: {
   feeSol: number;
   slippageBps: number;
   pnlSol: number | null;
+  strategyVersion: string | null;
 }): Promise<void> {
   const db = await paperDb();
   await db.run(
     `INSERT INTO paper_trades (
-      id, strategy, mint, symbol, logo_url, side, reason, price_usd, sol_amount, token_amount, fee_sol, slippage_bps, pnl_sol, created_at
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      id, strategy, mint, symbol, logo_url, side, reason, price_usd, sol_amount, token_amount, fee_sol, slippage_bps, pnl_sol, created_at, strategy_version
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
     [
       id("tr"),
       row.strategy,
@@ -200,8 +209,29 @@ async function recordTrade(row: {
       row.slippageBps,
       row.pnlSol,
       new Date().toISOString(),
+      row.strategyVersion,
     ],
   );
+}
+
+const RUG_EXIT_REASONS = new Set(["rug", "flash_crash", "fast_liquidity_drain"]);
+
+async function paperStrategyVersion(): Promise<string> {
+  const existing = await kvGet("paper_strategy_version");
+  if (existing) {
+    const { setPaperStrategyVersion } = await import("./telemetry");
+    setPaperStrategyVersion(existing);
+    return existing;
+  }
+  const version = `antirug_v1:${new Date().toISOString()}`;
+  await kvSet("paper_strategy_version", version);
+  const { setPaperStrategyVersion } = await import("./telemetry");
+  setPaperStrategyVersion(version);
+  return version;
+}
+
+export async function readPaperStrategyVersion(): Promise<string | null> {
+  return (await kvGet("paper_strategy_version")) || null;
 }
 
 async function sellPosition(
@@ -264,17 +294,16 @@ async function sellPosition(
     feeSol: fill.feeSol,
     slippageBps: fill.slippageBps,
     pnlSol: pnl,
+    strategyVersion: position.strategy_version,
   });
   position.remaining_qty = remaining;
   noteExit(position.strategy, reason);
-  if ((close || remaining <= 0) && position.strategy === "desk" && position.creator) {
-    const closed = await db.all<{ pnl_sol: number | null }>("SELECT pnl_sol FROM paper_positions WHERE id = $1", [position.id]);
-    if (Number(closed[0]?.pnl_sol ?? 0) < 0) {
-      await db.run(
-        "INSERT INTO paper_burned_devs (wallet, mint, burned_at, reason) VALUES ($1, $2, $3, $4) ON CONFLICT (wallet) DO NOTHING",
-        [position.creator, position.mint, new Date().toISOString(), reason],
-      );
-    }
+  if (close || remaining <= 0) clearProtectiveBuffer(position.id);
+  if ((close || remaining <= 0) && position.creator && RUG_EXIT_REASONS.has(reason)) {
+    await db.run(
+      "INSERT INTO paper_burned_devs (wallet, mint, burned_at, reason) VALUES ($1, $2, $3, $4) ON CONFLICT (wallet) DO NOTHING",
+      [position.creator, position.mint, new Date().toISOString(), reason],
+    );
   }
   const label = STRATEGIES.find((item) => item.id === position.strategy)?.label ?? position.strategy;
   await noteTelegram(
@@ -371,6 +400,15 @@ async function manageOpen(
     position.peak_price_usd = peak;
     position.peak_liq = peakLiq;
     position.last_price_usd = price;
+
+    if (position.strategy !== "baseline") {
+      noteProtectiveSample(position.id, price, liq);
+      const fast = protectiveExitReason(position.id);
+      if (fast) {
+        await sellPosition(position, position.remaining_qty, price, liq ?? 500, solUsd, fast, true);
+        continue;
+      }
+    }
 
     if (peakLiq > 0 && (liq ?? 0) <= peakLiq * (1 - cfg.drainPct / 100)) {
       await sellPosition(position, position.remaining_qty, price, liq ?? 500, solUsd, "liquidity_drain", true);
@@ -470,6 +508,7 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
   const db = await paperDb();
   const now = Date.now();
   const burned = new Set((await db.all<{ wallet: string }>("SELECT wallet FROM paper_burned_devs")).map((row) => row.wallet));
+  const strategyVersion = await paperStrategyVersion();
   const session = viennaSessionKey();
   for (const strategy of STRATEGIES) {
     const account = (await db.all<AccountRow>("SELECT strategy, cash_sol, starting_sol FROM paper_accounts WHERE strategy = $1", [strategy.id]))[0];
@@ -494,6 +533,7 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
         noteRejection(strategy.id, "already_traded");
         continue;
       }
+      hydrateFromSafetyCache(token);
       const reason = strategyRejectReason(strategy.id, token, cfg, burned);
       if (strategy.id === "desk") {
         for (const field of deskUnavailableFields(token)) noteUnavailable(strategy.id, field);
@@ -524,6 +564,13 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
     const cashNow = (await db.all<AccountRow>("SELECT strategy, cash_sol, starting_sol FROM paper_accounts WHERE strategy = $1", [strategy.id]))[0];
     if (!cashNow || cashNow.cash_sol < size) break;
     if (candidate.priceUsd == null) continue;
+    if (strategy.id !== "baseline") {
+      const freshReason = await preEntryAntiRugCheck(candidate, strategy.id, burned);
+      if (freshReason) {
+        noteRejection(strategy.id, freshReason);
+        continue;
+      }
+    }
     const price = sanePaperPrice(candidate.priceUsd, candidate.liquidityUsd);
     if (price == null) continue;
     const fill = getExecutor().fill({
@@ -547,8 +594,8 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
       `INSERT INTO paper_positions (
         id, strategy, mint, symbol, logo_url, opened_at, entry_price_usd, entry_liq, qty_tokens, cost_sol,
         remaining_qty, peak_price_usd, took_profit, last_price_usd, last_liq, last_mark_at, status, pnl_sol,
-        peak_liq, ladder_step, entry_age_ms, creator, entry_mcap
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19)`,
+        peak_liq, ladder_step, entry_age_ms, creator, entry_mcap, strategy_version
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14,$15,'open',0,$16,0,$17,$18,$19,$20)`,
       [
         id("pos"),
         strategy.id,
@@ -569,6 +616,7 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
         candidate.ageMs,
         candidate.creator,
         candidate.marketCap ?? candidate.fdv,
+        strategyVersion,
       ],
     );
     await recordTrade({
@@ -584,6 +632,7 @@ async function maybeBuy(tokens: RadarToken[], solUsd: number): Promise<void> {
       feeSol: fill.feeSol,
       slippageBps: fill.slippageBps,
       pnlSol: null,
+      strategyVersion,
     });
     noteEntry(strategy.id);
     await kvSet(`paper_last_buy:${strategy.id}`, opened);
@@ -649,6 +698,7 @@ export async function tickPaper(tokens: RadarToken[], quoteAt?: string | null): 
     await reconcilePaperTelemetryFromDb();
     beginPaperTick();
     await ensureAccounts();
+    await paperStrategyVersion();
     const solUsd = await solUsdPrice();
     if (solUsd == null) throw new Error("SOL price unavailable");
     const db = await paperDb();
